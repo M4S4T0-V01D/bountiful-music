@@ -730,6 +730,9 @@ class Machine:
     def _melody(self, timeline: list[dict], ch: dict) -> list[tuple]:
         p = self.p
         main = ch["n"] == self.first_melody()
+        if main and p.get("writer") == "motif":                 # a song's lead from a motif (motif.py)
+            import motif
+            return motif.write(self, timeline, ch)
         ring: deque = deque(maxlen=int(p["memory"]))
         line: list[tuple] = []
         prev_bar: list[tuple] = []
@@ -1206,7 +1209,9 @@ class Machine:
         counts = Counter(self.log)
         names = {"G": "generate", "R": "repeat", "Rv": "reverse", "T": "transpose", "I": "invert", "O": "ornament", "F": "frozen loop",
                  "Th": "theme", "Th~": "theme varied", "C": "cadence", "·": "rest", "D": "theme developed",
-                 "A": "theme augmented", "M": "theme mirrored", "E": "ending"}
+                 "A": "theme augmented", "M": "theme mirrored", "E": "ending",
+                 "Mo": "motif", "Va": "motif, new ending", "Sq": "motif sequenced", "Fr": "motif fragment",
+                 "Ca": "motif to a cadence", "An": "motif answered", "Nw": "new line on the motif's rhythm"}
         out = [f"Electronium: bounty {p['bounty']}, scale {p['scale']}{'' if p['root'] == 'key' else ' on ' + str(p['root'])}, "
                f"density {p['density']}, mutation {p['mutation']}",
                f"  lead gate {p['gate']!r}; clock cycle {self.cycle} steps ({self.cycle / 16:g} bars)",
@@ -1221,6 +1226,10 @@ class Machine:
                        + ("  (chosen)" if isinstance(p.get("keep"), (list, tuple)) else "  (the critic's pick)"))
             out += [f"    #{d['n']:<3d} {notation(d['cells'])}" for d in self.kept]
             out.append("  phrase: " + " ".join(p.get("phrase", [])))
+        mi = getattr(self, "motif_info", None)
+        if mi:
+            out.append(f"  motif writer ({p['motif'].get('style')}): hook strength {mi['hook']:.2f}")
+            out += [f"    {k}  {v['score']:.2f}  {v['text']}" for k, v in mi["loops"].items()]
         if self.moves:
             out.append("  recorder: " + "; ".join(f"bar {m['bar']}" + (f"-{m['to_bar']}" if m.get('to_bar') else "")
                                                   + (f" {m['channel']}" if m.get('channel') else "")

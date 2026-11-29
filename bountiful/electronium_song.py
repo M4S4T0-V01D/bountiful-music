@@ -27,6 +27,7 @@ import build as B  # noqa: E402
 import electronium as EL  # noqa: E402
 import operator_ as OP  # noqa: E402
 import producer as PR  # noqa: E402
+import styles as STY  # noqa: E402
 from paths import DATA  # noqa: E402
 
 MAJOR, MINOR = (0, 2, 4, 5, 7, 9, 11), (0, 2, 3, 5, 7, 8, 10)
@@ -123,8 +124,15 @@ def title_for(bounty) -> str:
     return f"{WORDS_A[int(r.integers(len(WORDS_A)))]} {WORDS_B[int(r.integers(len(WORDS_B)))]}"
 
 
-def plan(bounty, key: str | None = None, bpm: float | None = None, length: str = "normal", reharm: float = 0.25) -> dict:
-    """Everything decided before a note is played: key, tempo, sections, chords per loop, the patch."""
+def plan(bounty, key: str | None = None, bpm: float | None = None, length: str = "normal", reharm: float = 0.25,
+         style: str = "legacy", seconds: float | None = None, form: str | None = None, motif=None, brief: str = "",
+         salt: int = 0) -> dict:
+    """Everything decided before a note is played: key, tempo, sections, chords per loop, the patch.
+    style "legacy" is the original planner (one layout, functional triads, the Electronium's own melody); any style of
+    styles.py (or "auto": the brief's words, else the Bounty) plans with that style's chords, form, drums, tones and
+    the motif writer. seconds sets the length (to the bar, and to the second when the tempo is free)."""
+    if style and style != "legacy":
+        return plan_styled(bounty, key, bpm, length, reharm, style, seconds, form, motif, brief, salt)
     bi = EL.bounty_int(bounty)
     r = np.random.default_rng([bi, 2026])
     if key:
@@ -157,17 +165,98 @@ def plan(bounty, key: str | None = None, bpm: float | None = None, length: str =
             "reharm": reharm, "loops": loops, "sections": sections, "patch": p, "title": title_for(bounty)}
 
 
+def plan_styled(bounty, key, bpm, length, reharm, style, seconds, form, motif, brief, salt) -> dict:
+    bi = EL.bounty_int(bounty)
+    style = STY.pick(bi, brief) if style == "auto" else style
+    r = np.random.default_rng([bi, 2027, EL._crc(style)])
+    st = STY.get(style)
+    hint = STY.from_brief(brief)
+    given = motif if isinstance(motif, list) else (__import__("motif").parse_text(motif) if motif else None)
+    if key:
+        tonic, mode = parse_key(key)
+    elif given:
+        tonic, mode = __import__("motif").guess_key(given)
+    else:
+        tonic = int(r.integers(12))
+        mode = hint.get("mode") or str(r.choice(list(st["modes"]), p=np.array(list(st["modes"].values())) / sum(st["modes"].values())))
+    lo, hi = st["bpm"]
+    if hint.get("energy") == "low":
+        hi = lo + (hi - lo) / 2
+    elif hint.get("energy") == "high":
+        lo = lo + (hi - lo) / 2
+    seconds = float(seconds) if seconds else None
+    want = seconds or STY.LENGTH_SECONDS.get(length, 170)
+    if bpm:
+        bpm = float(bpm)
+        bars = max(8, int(round(want * bpm / 240 / 2)) * 2)
+    else:
+        mid = float(r.uniform(lo, hi))
+        fits, wide = [], 0.0
+        while seconds and not fits and wide <= 0.2:         # a narrow tempo range bends a little to land on the second
+            fits = [n for n in range(8, 400, 2) if lo * (1 - wide) <= n * 240 / want <= hi * (1 + wide)]
+            wide += 0.02
+        if seconds and fits:                                        # the tempo bends so the song lasts exactly that long
+            bars = min(fits, key=lambda n: abs(n * 240 / want - mid))
+            bpm = round(bars * 240 / want, 3)
+        else:
+            bpm = float(round(mid))
+            bars = max(8, int(round(want * bpm / 240 / 2)) * 2)
+    form = form or str(r.choice(st["forms"]))
+    if form not in STY.FORMS:
+        raise ValueError(f"unknown form {form!r}: one of {', '.join(STY.FORMS)}")
+    loop_form = form == "loop"
+    sections = STY.sections_for(STY.fit(STY.FORMS[form], bars), st, loop_form)
+    used = sorted({s["loop"] for s in sections})
+    loops, hr = {}, {}
+    for k in used:
+        loops[k], hr[k] = STY.progression(np.random.default_rng([bi, EL._crc("chords:" + k)]), st, k, tonic, mode, reharm)
+    lead = st["lead"]
+    llo, lhi = lead["register"]
+    pickr = lambda xs: xs[int(r.integers(len(xs)))]
+    # a deeper velocity response than the legacy tones, so the quiet sections (DYNAMICS) are quieter, not only softer
+    tones = {k: {**(t if isinstance(t, dict) else {"base": t}), "vel_depth": 0.95} for k, t in st["tones"].items()}
+    channels = [
+        {"name": "lead", "role": "melody", "register": [llo, lhi], "tone": tones["lead"]},
+        {"name": "sidekick", "role": "harmony", "follow": "lead", "interval": str(r.choice(["third_below", "sixth_below"])),
+         "register": [llo - 14, llo + 8]},
+        {"name": "bass", "role": "bass", "gate": pickr(st["bass"]), "tone": tones["bass"]},
+        {"name": "arp", "role": "ostinato", "length": int(r.integers(st["arp_len"][0], st["arp_len"][1] + 1)), "gate": pickr(st["arp"]),
+         "tone": tones["arp"]},
+        {"name": "keys", "role": "chords", "voices": int(pickr(st["voices"])), "gate": pickr(st["keys"]), "tone": tones["keys"]},
+        {"name": "counter", "role": "counter"},
+    ]
+    vel = {"hat": 0.5, "shaker": 0.38, "conga_hi": 0.5, "rim": 0.5, "open": 0.55, "kick_h": 0.85, "snare_h": 0.8}
+    dens = {"kick": 1.0, "snare": 1.0, "clap": 0.95, "kick_h": 1.0, "snare_h": 1.0, "hat": 0.85, "shaker": 0.8}
+    drums = {}
+    for layer, gates in st["drums"].items():
+        d = {"gate": pickr(gates), "density": dens.get(layer, 0.75)}
+        if layer in vel:
+            d["vel"] = vel[layer]
+        if layer in st.get("sounds", {}):
+            d["sound"] = st["sounds"][layer]
+        drums[layer] = d
+    p = EL.patch({"bounty": bounty, "density": 0.75, "mutation": 0.15, "register": [llo, lhi], "channels": channels,
+                  "think": 0, "keep": 0, "legato": lead["legato"], "ending": "open" if loop_form else "home", "drums": drums,
+                  "writer": "motif", "motif": {"style": style, "salt": int(salt), "given": given or [], "form": form}})
+    p["_bpm"] = bpm
+    secs = bars * 240 / bpm
+    return {"bounty": bounty, "tonic": tonic, "mode": mode, "key": f"{NAMES[tonic]} {mode}", "bpm": bpm, "length": length,
+            "reharm": reharm, "loops": loops, "hr": hr, "sections": sections, "patch": p, "title": title_for(bounty),
+            "style": style, "form": form, "seconds": round(secs, 2), "salt": int(salt), "loop_form": loop_form,
+            "motif": given}
+
+
+# the renderer plays most voices at 0.4 + 0.6 * velocity, so about -3 LU for a verse takes velocities near half the chorus's
+DYNAMICS = {"intro": 0.5, "verse": 0.52, "prechorus": 0.78, "chorus": 1.0, "bridge": 0.56, "break": 0.46, "outro": 0.52}
+
+
 def chord_text(ch, tonic: int = 0, mode: str = "minor") -> str:
     import skeleton as SK
     SK.spell_for(tonic, mode)
     NAMES = SK._spell["names"]
     out = []
     for (t, d, pcs, root) in ch:
-        third = (pcs[1] - root) % 12 if len(pcs) > 1 else 4
-        q = ("m" if third == 3 else "") + ("7" if len(pcs) > 3 and (pcs[3] - root) % 12 == 10 else "maj7" if len(pcs) > 3 else "")
-        if third == 3 and len(pcs) > 2 and (pcs[2] - root) % 12 == 6:
-            q = "dim"
-        out.append(NAMES[root] + q + ("" if d == 4 else f"({d / 4:g})"))
+        out.append(STY.chord_name(pcs, root, NAMES) + ("" if d == 4 else f"({d / 4:g})"))
     return " ".join(out)
 
 
@@ -179,10 +268,12 @@ def timeline_for(pl: dict) -> list[dict]:
         for i in range(s["bars"]):
             b = s["start"] - 1 + i
             lb = i % 8
-            tl.append({"bar": b, "tr": 0, "act": 1.0, "kime": False, "loop": s["loop"], "parts": list(s["parts"]),
+            tl.append({"bar": b, "tr": s.get("tr", 0), "act": 1.0, "kime": False, "loop": s["loop"], "parts": list(s["parts"]),
                        "restart": i == 0, "lead": "lead" in s["parts"], "sidekick": "sidekick" in s["parts"],
-                       "tonic": pl["tonic"], "key_pcs": key_pcs, "section": s["name"],
-                       "chords": [(c[0] - lb * 4, c[1], c[2], c[3]) for c in L if lb * 4 <= c[0] < lb * 4 + 4]})
+                       "tonic": pl["tonic"], "key_pcs": key_pcs, "section": s["name"], "kind": s["kind"],
+                       "sec_bar": i, "sec_bars": s["bars"], "half": s.get("half", False),
+                       "chords": [(max(0.0, c[0] - lb * 4), min(c[0] + c[1], lb * 4 + 4) - max(c[0], lb * 4), c[2], c[3])
+                                  for c in L if c[0] < lb * 4 + 4 and c[0] + c[1] > lb * 4]})
     return tl
 
 
@@ -202,11 +293,14 @@ def perform(pl: dict, operator: dict | None = None) -> dict:
     parts["lead_hi"] = [(t, d, q + 12, v * 0.55, o) for (t, d, q, v, o) in res["parts"].get("lead", []) if int(t // 4) in hi_bars]
     drums = []
     import intent as IN
-    for s in IN.apply_drums(pl["sections"], op.get("drums", [])):         # the brief's drum layers, if any
+    styled = pl.get("style", "legacy") != "legacy"
+    secs = IN.apply_drums(pl["sections"], op.get("drums", []))
+    for si, s in enumerate(secs):                                         # the brief's drum layers, if any
+        nxt = secs[si + 1]["kind"] if si + 1 < len(secs) else None
         for i in range(s["bars"]):
             b = s["start"] - 1 + i
             layers = set(s["drums"])
-            if i == s["bars"] - 1 and s["kind"] in ("verse", "prechorus", "bridge"):
+            if i == s["bars"] - 1 and s["kind"] in ("verse", "prechorus", "bridge") and (not styled or nxt == "chorus"):
                 layers |= {"syntom_hi", "syntom_lo"}           # a fill into what comes next
             for (st, snd, v) in m.drum_steps(layers, b):
                 drums.append((b * 4 + st / 4, 0.2, PR.GM[snd], v, m._off(b * 16 + st)))
@@ -215,6 +309,11 @@ def perform(pl: dict, operator: dict | None = None) -> dict:
     last = sum(s["bars"] for s in pl["sections"])
     if pl["sections"][-1]["kind"] == "outro":
         drums.append((last * 4 - 4, 0.5, PR.GM["crash"], 0.6, 0.0))
+    if styled:                                                            # quieter verses and breaks, the choruses in front
+        kind_at = {c["bar"]: c["kind"] for c in tl}
+        dyn = lambda t: DYNAMICS.get(kind_at.get(int(t // 4), "chorus"), 1.0)
+        parts = {k: [(t, d, q, v * dyn(t), *rest) for (t, d, q, v, *rest) in v] for k, v in parts.items()}
+        drums = [(t, d, q, v * dyn(t), *rest) for (t, d, q, v, *rest) in drums]
     return {"parts": parts, "drums": drums, "machine": m, "timeline": tl, "operator": op, "patch": p}
 
 
@@ -224,18 +323,39 @@ def genre_for(pl: dict, p: dict) -> dict:
     import electronium_drums
     g["_kit"] = electronium_drums.kit()
     g["name"] = "Electronium (whole song)"
+    if pl.get("style"):                                   # styled songs: a true-peak limiter, so checks.json's -1 dBTP holds
+        g["master"] = {**g.get("master", {}), "true_peak": -1.2}
     return g
 
 
 def song(bounty, key=None, bpm=None, length="normal", reharm=0.25, brief="", title=None, out: Path | None = None,
-         operator: dict | None = None, log=print) -> Path:
-    pl = plan(bounty, key, bpm, length, reharm)
+         operator: dict | None = None, log=print, style="auto", seconds=None, form=None, motif=None,
+         motif_midi: Path | None = None, salt=0, novelty_max=0.85) -> Path:
+    """Plan, perform and write a song folder. With a style (not "legacy") the hook is checked against every song
+    under tracks/ and rewritten with a new salt (up to 5 times) while its longest shared run is over novelty_max."""
+    import motif as MO
+    if motif_midi:
+        motif = MO.from_midi_clip(Path(motif_midi))
+    pl = plan(bounty, key, bpm, length, reharm, style, seconds, form, motif, brief, salt)
     title = title or pl["title"]
     name = B.slug(title)
     out = out or DATA / "tracks" / name
     out.mkdir(parents=True, exist_ok=True)
     op = operator or OP.operate(pl["sections"], EL.patch(pl["patch"]), brief, log=log, bpm=pl["bpm"])
     perf = perform(pl, op)
+    styled = pl.get("style", "legacy") != "legacy"
+    nov = None
+    if styled:
+        lib = MO.library(DATA / "tracks", exclude=out)
+        nov = MO.novelty(pl, perf, lib)
+        for _ in range(5):
+            if nov <= novelty_max:
+                break
+            salt += 1
+            log(f"the hook is {nov:.0%} like a song in the library: rewriting it (salt {salt})")
+            pl = plan(bounty, key, bpm, length, reharm, style, seconds, form, motif, brief, salt)
+            perf = perform(pl, op)
+            nov = MO.novelty(pl, perf, lib)
     p = perf["patch"]
     g = genre_for(pl, p)
     mid = out / f"{name}.mid"
@@ -246,20 +366,61 @@ def song(bounty, key=None, bpm=None, length="normal", reharm=0.25, brief="", tit
     (out / "electronium.toml").write_text(EL.dump({k: v for k, v in p.items() if not k.startswith("_")}))
     bars = sum(s["bars"] for s in pl["sections"])
     secs = bars * 4 * 60 / pl["bpm"]
+    how = f", style {pl['style']}, form {pl['form']}" if styled else ""
     lines = [f"{title} — the Electronium, a whole song from Bounty {bounty}: {pl['key']}, {pl['bpm']:g} bpm, {bars} bars "
-             f"({int(secs // 60)}:{secs % 60:04.1f}), reharm {reharm}", "", "Chords:"]
+             f"({int(secs // 60)}:{secs % 60:04.1f}), reharm {reharm}{how}", "", "Chords:"]
     lines += [f"  {k}: {chord_text(v, pl['tonic'], pl['mode'])}" for k, v in pl["loops"].items()]
     lines += ["", "Sections:"] + [f"  {s['start']:3d}-{s['start'] + s['bars'] - 1:3d}  {s['name']:12s} loop {s['loop']}  "
                                   f"parts: {', '.join(s['parts']):48s} drums: {', '.join(s['drums'])}" for s in pl["sections"]]
     lines += ["", OP.text(op), ""] + perf["machine"].summary()
     lines += ["", "tracks: " + ", ".join(f"{k} {len(v)} notes" for k, v in perf["parts"].items() if v) + f", drums {len(perf['drums'])} hits"]
+    ch = MO.analyse(pl, perf)
+    if nov is not None:
+        ch["novelty"] = round(nov, 3)
+    lines += [""] + MO.report(ch)
+    (out / "checks.json").write_text(json.dumps(ch, indent=1))
     (out / "notes.txt").write_text("\n".join(lines) + "\n")
-    (out / "source.json").write_text(json.dumps({"kind": "electronium-song", "bounty": bounty, "key": pl["key"], "bpm": pl["bpm"],
-                                                 "length": length, "reharm": reharm, "title": title, "operator": op["by"],
-                                                 "brief": brief or op.get("brief", ""),
-                                                 "intents": [it for it in op.get("intents", [])]}, indent=1))
+    src = {"kind": "electronium-song", "bounty": bounty, "key": pl["key"], "bpm": pl["bpm"],
+           "length": length, "reharm": reharm, "title": title, "operator": op["by"],
+           "brief": brief or op.get("brief", ""), "intents": [it for it in op.get("intents", [])]}
+    if styled:
+        src.update(style=pl["style"], seconds=seconds, form=pl["form"], salt=salt, motif=motif)
+    (out / "source.json").write_text(json.dumps(src, indent=1))
     log("\n".join(lines))
     return out
+
+
+def plan_from_source(src: dict) -> dict:
+    """The plan a source.json was made from (one without a style is the legacy planner's)."""
+    return plan(src["bounty"], src.get("key"), src.get("bpm"), src.get("length", "normal"), src.get("reharm", 0.25),
+                src.get("style", "legacy"), src.get("seconds"), src.get("form"), src.get("motif"), src.get("brief", ""),
+                src.get("salt", 0))
+
+
+def check_audio(out: Path, log=print) -> dict | None:
+    """After a render: loudness, true peak and the quiet sections against the choruses, added to checks.json and notes.txt."""
+    import motif as MO
+    wav = next((w for w in sorted((out / "exports").glob("*.wav")) if "preview" not in w.name), None)
+    if not wav:
+        return None
+    try:
+        au = MO.audio_checks(wav, plan_from_source(json.loads((out / "source.json").read_text())))
+    except Exception as e:      # a check never costs the render
+        log(f"audio checks skipped: {e}")
+        return None
+    try:
+        ch = json.loads((out / "checks.json").read_text())
+    except (OSError, ValueError):
+        ch = None
+    if ch:
+        ch["audio"] = au
+        (out / "checks.json").write_text(json.dumps(ch, indent=1))
+        lines = (out / "notes.txt").read_text().split("\n")
+        i = lines.index("Checks:") if "Checks:" in lines else len(lines)
+        lines = lines[:i] + MO.report(ch, au) + [""]
+        (out / "notes.txt").write_text("\n".join(lines))
+        log("\n".join(MO.report(ch, au)))
+    return au
 
 
 def main():
@@ -267,16 +428,27 @@ def main():
     ap.add_argument("--bounty", default="1969")
     ap.add_argument("--key")
     ap.add_argument("--bpm", type=float)
-    ap.add_argument("--length", default="normal", choices=list(LAYOUTS))
+    ap.add_argument("--length", default="normal", choices=sorted(set(LAYOUTS) | set(STY.LENGTH_SECONDS)))
     ap.add_argument("--reharm", type=float, default=0.25)
     ap.add_argument("--brief", default="", help='plain words for the operator, e.g. "make the bridge more restless"')
     ap.add_argument("--title")
     ap.add_argument("--out", type=Path, help="the track folder (default: tracks/<title>)")
+    ap.add_argument("--style", default="auto", choices=["auto", "legacy"] + list(STY.STYLES),
+                    help="auto: from the brief's words, else the Bounty; legacy: the original planner")
+    ap.add_argument("--seconds", type=float, help="exact length (for video): bars to fit, tempo to the second when --bpm is free")
+    ap.add_argument("--form", choices=list(STY.FORMS))
+    ap.add_argument("--motif", help='a theme to build on, e.g. "E5:2 G#5:2 B5:4 r:2" (note:sixteenths, r = rest)')
+    ap.add_argument("--motif-midi", type=Path, help="a MIDI clip whose first two bars are the theme")
+    ap.add_argument("--salt", type=int, default=0, help="another take of the same Bounty")
     ap.add_argument("--render", action="store_true")
+    ap.add_argument("--check", action="store_true", help="after --render: loudness, true peak and dynamics checks")
     a = ap.parse_args()
-    out = song(a.bounty, a.key, a.bpm, a.length, a.reharm, a.brief, a.title, a.out)
+    out = song(a.bounty, a.key, a.bpm, a.length, a.reharm, a.brief, a.title, a.out, style=a.style, seconds=a.seconds,
+               form=a.form, motif=a.motif, motif_midi=a.motif_midi, salt=a.salt)
     if a.render:
         B.render(out)
+        if a.check:
+            check_audio(out)
 
 
 if __name__ == "__main__":

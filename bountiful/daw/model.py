@@ -153,7 +153,7 @@ def sections_for(tr: Track) -> list[dict]:
     if s.get("kind") == "electronium-song":
         try:
             import electronium_song as ES
-            pl = ES.plan(s["bounty"], s.get("key"), s.get("bpm"), s.get("length", "normal"), s.get("reharm", 0.25))
+            pl = ES.plan_from_source(s)
             return [{"name": x["name"], "start": x["start"], "bars": x["bars"], "kind": x["kind"]} for x in pl["sections"]]
         except Exception:
             return []

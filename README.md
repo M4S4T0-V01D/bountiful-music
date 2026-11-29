@@ -30,7 +30,7 @@ On both, ⬆ Update downloads the new installer into Downloads and opens it. You
 | **Arrange** | Every part shown as a lane, with the song's sections on top. Click to move the playhead; double-click a lane to open it in the **piano roll**. |
 | **Piano roll** | Double-click to add a note, drag to move it, drag its edge to change the length. Right-click or Delete removes a note. Alt+wheel sets velocity, ↑/↓ transposes (Shift: by an octave). Ctrl+S saves the MIDI, then **Render**. |
 | **Mixer** | One strip per rendered stem: fader, pan, mute, solo, meter. **Bounce** (Ctrl+B) writes the mix to `exports/<name>_mix.wav`. "Play the mastered export" switches to the mastered file. |
-| **New song** | Key, tempo, length and colour (reharmonisation). The **operator** plays the machine's knobs through the song: the rules' arc, bent by your **brief** in plain words ("make the break more restless, keep the Rhodes intimate, let the last two minutes open into something huge"). Code reads the brief (`intent.py`, no model) into explicit controls you can see and untick before you make the song. **Plan** shows the chords, sections and every move with its reason; **Make & render** builds the track. |
+| **New song** | Key, tempo, length and colour (reharmonisation). The **operator** plays the machine's knobs through the song: the rules' arc, bent by your **brief** in plain words ("make the break more restless, keep the Rhodes intimate, let the last two minutes open into something huge"). Code reads the brief (`intent.py`, no model) into explicit controls you can see and untick before you make the song. **Style** (aero, lofi, synthwave, chip, ballad, house, or auto from the brief) sets the chords, groove, form and tones; **Form** (pop, AABA, verse-chorus, loop…) and **Exactly** (seconds, for video) shape the length; **Theme** takes your own motif ("E5:2 G#5:2 B5:4 r:2"), which comes back as the hook. **Plan** shows the chords, sections and every move with its reason; **Make & render** builds the track and checks it (`checks.json`: chord fit, hook return, how often the lead rests, how new it is against your library, loudness, true peak, quiet sections against the choruses). |
 | **Play live** | The machine plays the song as it goes, synthesised a bar ahead. Its knobs, channel mutes and gates take effect from the next bar, and each change is recorded as a move. **Make this take a song** turns the take into a track. The panel also lists its ideas, best first: **Audition** one, then 👍 / 👎 it. The critic learns your taste after 5 ratings. |
 | **Sound lab** | Bountiful's own eleven engines (Ghost, Gravity, Weather, Breakforge, Phase Garden, Prismatic, Echo, Oracle, Material, Fractal, Terrain): tracks of engines and presets, routing with bounded feedback, a param form, snapshots, a look inside each engine. Exports WAV, or writes the tracks into a song. See [docs/synthesis-lab.md](docs/synthesis-lab.md). |
 | **Batch of ideas** | Runs N Bounties at once, ranked by the critic plus your taste, each with an audition of its best idea. The best few are written as whole songs. You can rate them, open them, or take one to Song or Live. |
@@ -39,9 +39,12 @@ On both, ⬆ Update downloads the new installer into Downloads and opens it. You
 
 Command line equivalents: `bountiful/electronium_song.py`, `bountiful/live.py`, `bountiful/batch.py`, `bountiful/operator_.py`, `bountiful/taste.py`, `bountiful/gamemusic.py`, `bountiful/updater.py`.
 
+For example, `electronium_song.py --bounty 7 --style lofi --seconds 45 --render --check` makes a 45 s lofi cue to the second. `--form loop` makes a game loop, and `--motif "A4:2 C5:2 E5:4"` or `--motif-midi clip.mid` builds a theme from your idea. With `--brief "a character theme: shy, curious, rainy"`, the brief picks the style. `--style legacy` is the original planner.
+
 Tests:
 - `$ENGINE_PY tests/test_electronium.py`: the music
 - `$ENGINE_PY tests/test_gamemusic.py`: game loops, layers, states and stingers
+- `$ENGINE_PY tests/test_variety.py`: styles, forms, hooks that return, exact lengths, the novelty guard
 - `~/.local/lib/bountiful/venv/bin/python tests/test_app.py`: the updater, audio, the MIDI round trip, and a headless run of the window
 
 The older Tk app (`./bountiful-music`) still works.

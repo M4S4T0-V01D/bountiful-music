@@ -30,16 +30,25 @@ from paths import DATA
 
 STORE = DATA / "lineage.jsonl"
 ORIGIN_KEYS = ("kind", "bounty", "key", "bpm", "length", "reharm", "brief", "intents")
+STYLE_KEYS = ("style", "seconds", "form", "salt", "motif")   # only when set, so older DNA keeps its id
 
 
-def origin(bounty, key=None, bpm=None, length="normal", reharm=0.25, brief="", intents=None) -> dict:
-    return {"v": 1, "origin": {"kind": "electronium", "bounty": str(bounty), "key": key, "bpm": bpm, "length": length,
-                               "reharm": reharm, "brief": brief or "", "intents": intents},
-            "changes": [], "parent": None, "label": ""}
+def origin(bounty, key=None, bpm=None, length="normal", reharm=0.25, brief="", intents=None, style=None, seconds=None,
+           form=None, salt=0, motif=None) -> dict:
+    o = {"kind": "electronium", "bounty": str(bounty), "key": key, "bpm": bpm, "length": length,
+         "reharm": reharm, "brief": brief or "", "intents": intents}
+    if style and style != "legacy":
+        o.update({k: v for k, v in (("style", style), ("seconds", seconds), ("form", form), ("salt", salt or None),
+                                    ("motif", motif)) if v is not None})
+    return {"v": 1, "origin": o, "changes": [], "parent": None, "label": ""}
+
+
+def origin_keys(o: dict) -> list[str]:
+    return list(ORIGIN_KEYS) + [k for k in STYLE_KEYS if o.get(k) not in (None, "legacy")]
 
 
 def canon(dna: dict) -> str:
-    core = {"v": dna.get("v", 1), "origin": {k: dna["origin"].get(k) for k in ORIGIN_KEYS},
+    core = {"v": dna.get("v", 1), "origin": {k: dna["origin"].get(k) for k in origin_keys(dna["origin"])},
             "changes": [{k: c[k] for k in ("op", "args", "seed") if k in c} for c in dna.get("changes", [])]}
     return json.dumps(core, sort_keys=True, separators=(",", ":"))
 
@@ -63,7 +72,9 @@ def _base(origin_json: str):
     o = json.loads(origin_json)
     if o.get("kind", "electronium") != "electronium":
         raise ValueError(f"unknown origin {o.get('kind')!r}")
-    pl = ES.plan(o["bounty"], o.get("key"), o.get("bpm"), o.get("length") or "normal", o.get("reharm", 0.25))
+    pl = ES.plan(o["bounty"], o.get("key"), o.get("bpm"), o.get("length") or "normal", o.get("reharm", 0.25),
+                 style=o.get("style") or "legacy", seconds=o.get("seconds"), form=o.get("form"), motif=o.get("motif"),
+                 brief=o.get("brief", ""), salt=o.get("salt") or 0)
     op = OP.operate(pl["sections"], EL.patch(pl["patch"]), o.get("brief", ""), log=lambda *_: None, bpm=pl["bpm"],
                     intents=o.get("intents"))
     perf = ES.perform(pl, op)
@@ -73,7 +84,7 @@ def _base(origin_json: str):
 
 def base(dna: dict):
     """(plan, performance, song) of the origin, before any change. Cached; callers get copies of the song."""
-    pl, perf, song = _base(json.dumps({k: dna["origin"].get(k) for k in ORIGIN_KEYS}, sort_keys=True))
+    pl, perf, song = _base(json.dumps({k: dna["origin"].get(k) for k in origin_keys(dna["origin"])}, sort_keys=True))
     return pl, perf, copy.deepcopy(song)
 
 

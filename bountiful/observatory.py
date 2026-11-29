@@ -189,7 +189,8 @@ def dna_of(track: Path) -> dict | None:
     if src.get("kind") != "electronium-song":
         return None
     return G.origin(src["bounty"], length=src.get("length") or "normal", reharm=src.get("reharm", 0.25),
-                    brief=src.get("brief", ""))
+                    brief=src.get("brief", ""), style=src.get("style"), seconds=src.get("seconds"), form=src.get("form"),
+                    salt=src.get("salt", 0), motif=src.get("motif"))
 
 
 def song_of(track: Path) -> dict | None:

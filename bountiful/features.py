@@ -44,10 +44,11 @@ def song_from(pl: dict, perf: dict) -> dict:
     for s in pl["sections"]:
         loop = pl["loops"].get(s["loop"], [])
         base = (s["start"] - 1) * 4
+        tr = s.get("tr", 0)
         for k in range(0, s["bars"] * 4, 32):
             for (t, d, pcs, root) in loop:
                 if k + t < s["bars"] * 4:
-                    chords.append((base + k + t, d, list(pcs), root))
+                    chords.append((base + k + t, min(d, s["bars"] * 4 - k - t), [(x + tr) % 12 for x in pcs], (root + tr) % 12))
     return {"title": pl.get("title", ""), "bpm": pl["bpm"], "bars": sum(s["bars"] for s in pl["sections"]),
             "tonic": pl["tonic"], "mode": pl["mode"], "sections": [dict(s) for s in pl["sections"]],
             "parts": {k: list(v) for k, v in perf["parts"].items() if v}, "drums": list(perf["drums"]), "chords": chords,

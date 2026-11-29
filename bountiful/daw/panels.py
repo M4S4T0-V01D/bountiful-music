@@ -19,6 +19,7 @@ import electronium_song as ES
 import live as LV
 import operator_ as OP
 import paths
+import styles as STY
 import taste
 
 from . import audio as A
@@ -91,6 +92,25 @@ class SongPanel(QWidget):
         self.length = QComboBox()
         self.length.addItems(list(ES.LAYOUTS))
         self.length.setCurrentText("normal")
+        self.style = QComboBox()
+        self.style.addItems(["auto", "legacy"] + list(STY.STYLES))
+        self.style.setToolTip("auto: from the brief's words, else the Bounty · legacy: the original Electronium · "
+                              + " · ".join(f"{k}: {v['label']}" for k, v in STY.STYLES.items()))
+        self.style.currentTextChanged.connect(self._stale)
+        self.form = QComboBox()
+        self.form.addItems(["(the style's)"] + list(STY.FORMS))
+        self.form.setToolTip("the song's shape; loop ends open, for games")
+        self.form.currentTextChanged.connect(self._stale)
+        self.seconds = QSpinBox()
+        self.seconds.setRange(0, 900)
+        self.seconds.setSpecialValueText("(the length's)")
+        self.seconds.setSuffix(" s")
+        self.seconds.setToolTip("an exact length, e.g. for a video: the tempo bends so the song ends on the second")
+        self.seconds.valueChanged.connect(self._stale)
+        self.motif = QLineEdit()
+        self.motif.setPlaceholderText("a theme to build on, e.g. E5:2 G#5:2 B5:4 r:2")
+        self.motif.setToolTip("note:sixteenths (r = rest); the hook is built from it and keeps its pitches")
+        self.motif.textChanged.connect(self._stale)
         self.reharm = QDoubleSpinBox()
         self.reharm.setRange(0, 1)
         self.reharm.setSingleStep(0.05)
@@ -104,7 +124,11 @@ class SongPanel(QWidget):
         form.addRow("", dice)
         form.addRow("Key", self.key)
         form.addRow("Tempo", self.bpm)
+        form.addRow("Style", self.style)
+        form.addRow("Form", self.form)
         form.addRow("Length", self.length)
+        form.addRow("Exactly", self.seconds)
+        form.addRow("Theme", self.motif)
         form.addRow("Colour", self.reharm)
         form.addRow("Title", self.title)
         og = QGroupBox("The operator (who plays the knobs)")
@@ -189,7 +213,9 @@ class SongPanel(QWidget):
 
     def args(self):
         return dict(bounty=bounty_arg(self.bounty.text()), key=key_arg(self.key), bpm=self.bpm.value() or None,
-                    length=self.length.currentText(), reharm=self.reharm.value())
+                    length=self.length.currentText(), reharm=self.reharm.value(), style=self.style.currentText(),
+                    seconds=self.seconds.value() or None, form=self.form.currentText() if self.form.currentIndex() else None,
+                    motif=self.motif.text().strip() or None, brief=self.brief.toPlainText().strip())
 
     def plan(self, then=None):
         a = self.args()
@@ -208,7 +234,8 @@ class SongPanel(QWidget):
             pl = self.pl
             secs = sum(s["bars"] for s in pl["sections"]) * 4 * 60 / pl["bpm"]
             lines = [f"{self.title.text() or pl['title']} — Bounty {a['bounty']}: {pl['key']}, {pl['bpm']:g} bpm, "
-                     f"{int(secs // 60)}:{secs % 60:04.1f}", "", "Chords:"]
+                     f"{int(secs // 60)}:{secs % 60:04.1f}"
+                     + (f", style {pl['style']}, form {pl['form']}" if pl.get("style", "legacy") != "legacy" else ""), "", "Chords:"]
             lines += [f"  {k}: {ES.chord_text(v, pl['tonic'], pl['mode'])}" for k, v in pl["loops"].items()]
             lines += ["", "Sections:"] + [f"  {s['start']:3d}-{s['start'] + s['bars'] - 1:3d}  {s['name']:12s} {', '.join(s['parts'])}"
                                           for s in pl["sections"]]
@@ -232,6 +259,7 @@ class SongPanel(QWidget):
             if render:
                 self.jobs.log(f"rendering {t.name} (a few minutes) ...")
                 B.render(t, log=self.jobs.log)
+                ES.check_audio(t, log=self.jobs.log)
             return t
         self.jobs.run("rendering" if render else "writing the song", work, self.win.open_track)
 
@@ -482,7 +510,7 @@ class LivePanel(QWidget):
         b, k, bpm = self.load_args if str(self.load_args[0]) == str(pl["bounty"]) else (pl["bounty"], None, None)
 
         def work():
-            t = ES.song(b, k, bpm, pl["length"], pl["reharm"], operator=op, log=lambda *_: None)
+            t = ES.song(b, k, bpm, pl["length"], pl["reharm"], operator=op, log=lambda *_: None, style="legacy")
             if render:
                 B.render(t, log=self.jobs.log)
             return t
@@ -643,7 +671,7 @@ class DayPanel(QWidget):
             (self.dir / "index.json").write_text(json.dumps(idx, indent=1))
             self.show_session()
             self.win.open_track(path)
-        self.jobs.run("writing the song", lambda: ES.song(r["bounty"], out=t, log=lambda *_: None), done)
+        self.jobs.run("writing the song", lambda: ES.song(r["bounty"], style="legacy", out=t, log=lambda *_: None), done)
 
     def to_song(self):
         r = self._row()

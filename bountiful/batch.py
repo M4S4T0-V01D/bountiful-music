@@ -67,7 +67,7 @@ def day(count: int = 30, start: int | None = None, songs: int = 0, render: bool 
             taste.write_wav(wav, taste.audition(r["ideas"][0], pl["tonic"], pl["mode"], pl["bpm"], EL.tone(ch["lead"])))
             r["audition"] = wav.name
         if rank <= songs:
-            t = ES.song(r["bounty"], out=d / f"{rank:02d}-{B.slug(r['title'])}", log=lambda *_: None)
+            t = ES.song(r["bounty"], style="legacy", out=d / f"{rank:02d}-{B.slug(r['title'])}", log=lambda *_: None)
             r["track"] = t.name
             if render:
                 log(f"rendering {r['title']} ...")

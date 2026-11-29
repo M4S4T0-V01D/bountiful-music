@@ -13,6 +13,7 @@ fn = "note", ...the knobs below }. Reverb is the channel's plate send, set in th
   tremolo     depth 0-1 at tremolo_rate Hz                vibrato   cents, after vibrato_delay s, at 5.5 Hz
   drift       cents of slow pitch drift (a warm oscillator)            glide     s of portamento into a tied note
   bits        0 = off, else quantise to that many bits; hold: sample-and-hold factor (chip grit)
+  vel_depth   0-1: how much velocity sets the level (0.5: a soft note plays at half; 1: velocity is the level)
   level       output gain
 """
 from __future__ import annotations
@@ -112,7 +113,8 @@ def note(midi, vel, dur, p, rng, from_midi=None) -> np.ndarray:
     amp = envelope(n, dur, a, d * (1 + acc), s, r)
     if g("tremolo", 0):
         amp = amp * (1 - g("tremolo", 0) * 0.5 * (1 + np.sin(2 * np.pi * g("tremolo_rate", 5.0) * t)))
-    y = y * amp * (0.5 + 0.5 * vel) * (1 + 0.5 * acc)
+    vd = g("vel_depth", 0.5)
+    y = y * amp * (1 - vd + vd * vel) * (1 + 0.5 * acc)
     y = np.tanh(y * g("drive", 1.1)) / np.tanh(g("drive", 1.1))
     if g("hold", 1) > 1:                                        # sample-and-hold: the rate drops, the grit comes in
         h = int(g("hold", 1))
