@@ -1,0 +1,891 @@
+"""Skyport '97 - M4S4T0. A single for Ao Hatsuyuki '97, pilot of the Aqua Runner AR-97 (vroid-project).
+
+Frutiger Aero: sunlit, glossy, wet. Bubbly house-pop at 120 bpm in E major, the kind of thing a 2000s console
+menu or a glass-and-sky screensaver would play: marimba riffs, a DX electric piano pumping on the off-beats,
+glockenspiel and steel pan sparkle, a choir for the sky, and bubbles, water drops and a glassy boot chime made
+here. It grows out of her 30 s idle loop "Aqua Runner" (atmos-jungle/songs/ao_aero_loop.py): the verse is that
+loop's IV-iii-ii-V changes and its flute hook comes back note for note in the second half of the verse.
+The last chorus climbs a semitone (E -> F), and the song ends in F.
+
+  intro   1-8    boot chime, glass arp, bubbles; the kit fades in through a lowpass from bar 5
+  verse   9-24   marimba riff, EP, synth bass; vibes answer, then the Aqua Runner flute hook (17-22)
+  pre     25-32  half-time, strings swell, snare roll
+  chorus  33-48  the hook: flute + square lead + glockenspiel, steel pan off-beats, choir
+  float   49-56  drums out, kalimba and a stream of bubbles, a soft kick back from 53
+  verse2  57-64  steel pan counter-melody
+  chorus2 65-80  chorus again, up a semitone from bar 72 (E7 becomes F7 -> Bbmaj7)
+  outro   81-86  the first chorus phrase on flute, the kit falls away, Fmaj9 rings out
+
+86 bars at 120 bpm = 172.0 s = 2:52.
+Instruments: GeneralUser GS through fluidsynth, the flute through the University of Iowa samples, drums from
+samples/drummachines (909, 808, latin), atmosphere synthesized.
+
+Run: .venv/bin/python bountiful/skyport.py
+Out: tracks/skyport-97/{skyport.mid, stems/, exports/, render_info.json}
+"""
+from __future__ import annotations
+
+import json
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pyloudnorm as pyln
+import soundfile as sf
+from scipy import ndimage, signal
+
+import iowa_lead
+import paths
+
+ROOT = Path(__file__).resolve().parent.parent
+SF2 = paths.SAMPLES / "sf2" / "GeneralUser-GS.sf2"
+KIT = paths.SAMPLES / "drummachines"
+OUT = ROOT / "tracks" / "skyport-97"
+TITLE, ARTIST = "Skyport '97", "M4S4T0"
+
+SR = 44100
+BPM = 120
+PPQ = 480
+SPB = 60.0 / BPM
+BARS = 86
+LENGTH_S = BARS * 4 * SPB                      # 172.0
+N = int(round(LENGTH_S * SR))
+SW = 0.03                                      # beats the odd 16ths sit late
+TARGET_LUFS = -11.0
+rng = np.random.default_rng(97)
+
+SECTIONS = [("intro", 1, 8), ("verse", 9, 24), ("pre", 25, 32), ("chorus", 33, 48), ("float", 49, 56),
+            ("verse2", 57, 64), ("chorus2", 65, 80), ("outro", 81, 86)]
+
+
+def section(bar: int) -> str:
+    return next(s for s, a, b in SECTIONS if a <= bar <= b)
+
+
+def shift(bar: int) -> int:
+    """the key: E major, F major from bar 72 (the truck-driver lift into the last chorus)"""
+    return 1 if bar >= 72 else 0
+
+
+def B(bar: int, pos: float = 0.0) -> float:
+    """bar (1-based) and beat -> beats from the top"""
+    return 4 * (bar - 1) + pos
+
+
+def sec_t(bar: float) -> float:
+    return B(bar) * SPB if isinstance(bar, int) else 4 * (bar - 1) * SPB
+
+
+# ------------------------------------------------------------------ harmony
+# name: (root pc, chord tone pcs, mid voicing)
+CH = {
+    "Emaj9":  (4, {4, 8, 11, 3, 6}, (56, 59, 63, 66)),
+    "G#m7":   (8, {8, 11, 3, 6}, (59, 63, 66, 68)),
+    "C#m9":   (1, {1, 4, 8, 11, 3}, (52, 56, 59, 63)),
+    "B6/9":   (11, {11, 3, 6, 8, 1}, (56, 61, 63, 66)),
+    "Amaj9":  (9, {9, 1, 4, 8, 11}, (56, 59, 61, 64)),
+    "F#m9":   (6, {6, 9, 1, 4, 8}, (56, 57, 61, 64)),
+    "B7sus4": (11, {11, 4, 6, 9}, (57, 59, 64, 66)),
+    "B7":     (11, {11, 3, 6, 9}, (57, 59, 63, 66)),
+    "Amaj7":  (9, {9, 1, 4, 8}, (57, 61, 64, 68)),
+    "B6":     (11, {11, 3, 6, 8}, (56, 59, 63, 66)),
+    "C#m7":   (1, {1, 4, 8, 11}, (56, 59, 61, 64)),
+    "E7":     (4, {4, 8, 11, 2}, (56, 59, 62, 64)),
+    "E6/9":   (4, {4, 8, 1, 6}, (56, 61, 64, 66)),
+}
+E_MAJOR = {4, 6, 8, 9, 11, 1, 3}
+VERSE = ["Emaj9", "G#m7", "C#m9", "B6/9", "Amaj9", "G#m7", "F#m9", "B7sus4"]     # the Aqua Runner changes
+PRE = ["Amaj9", "B6/9", "G#m7", "C#m9", "F#m9", "G#m7", "Amaj9", "B7sus4"]
+CHORUS = ["Amaj7", "B6", "G#m7", "C#m7", "F#m9", "B7sus4", "Emaj9", "E7",
+          "Amaj7", "B6", "G#m7", "C#m7", "F#m9", "B7sus4", "E6/9", "B7sus4"]
+
+CHORDS: list[tuple[float, str]] = []
+
+
+def put(bar: int, name: str, beat: float = 0.0) -> None:
+    CHORDS.append((B(bar, beat), name))
+
+
+for i, c in enumerate(["Emaj9", "Amaj9", "F#m9", "B7sus4"]):
+    put(1 + 2 * i, c)
+for i, c in enumerate(VERSE):
+    put(9 + 2 * i, c)
+for i, c in enumerate(PRE):
+    put(25 + i, c)
+put(32, "B7", 2)
+for start in (33, 65):
+    for i, c in enumerate(CHORUS):
+        put(start + i, c)
+    put(start + 5, "B7", 2)
+for bar, c in [(49, "Emaj9"), (51, "C#m9"), (53, "Amaj9"), (55, "B6/9"), (56, "B7sus4"),
+               (57, "Emaj9"), (59, "G#m7"), (61, "C#m9"), (63, "B6/9"), (64, "B7sus4"),
+               (81, "Amaj9"), (82, "B6/9"), (83, "G#m7"), (84, "C#m9"), (85, "Emaj9")]:
+    put(bar, c)
+CHORDS.sort()
+CH_START = np.array([b for b, _ in CHORDS])
+
+
+def chord_at(beat: float) -> tuple[str, int]:
+    """(chord name, key shift) sounding at a beat"""
+    i = int(np.searchsorted(CH_START, beat + 1e-6, side="right")) - 1
+    b0, name = CHORDS[max(i, 0)]
+    return name, shift(int(b0 // 4) + 1)
+
+
+def voicing(beat: float, up: int = 0) -> list[int]:
+    name, k = chord_at(beat)
+    return [p + k + up for p in CH[name][2]]
+
+
+def tones(beat: float, lo: int, hi: int) -> list[int]:
+    name, k = chord_at(beat)
+    pcs = {(p + k) % 12 for p in CH[name][1]}
+    return [m for m in range(lo, hi + 1) if m % 12 in pcs]
+
+
+def bass_root(beat: float) -> int:
+    name, k = chord_at(beat)
+    return 36 + (CH[name][0] + k - 36) % 12
+
+
+# ------------------------------------------------------------------ notes
+STEMS = {  # name: (program, channel, reverb send)
+    "ep":      (5, 0, 40),      # DX tine electric piano
+    "marimba": (12, 1, 34),
+    "glock":   (9, 2, 60),
+    "vibes":   (11, 3, 62),
+    "steel":   (114, 4, 48),
+    "kalimba": (108, 5, 64),
+    "choir":   (52, 6, 96),
+    "strings": (50, 7, 84),
+    "pad":     (89, 8, 100),
+    "bass":    (38, 10, 6),
+    "lead":    (80, 11, 50),
+    "flute":   (73, 12, 60),
+}
+NOTES: dict[str, list[tuple[float, float, int, int]]] = {k: [] for k in STEMS}
+CTRL: dict[str, list[tuple[float, bytes]]] = {k: [] for k in STEMS}
+MELODY: list[tuple[float, float, int]] = []    # (beat, dur, midi) of every lead line, for the fit check
+
+
+def sw(beat: float) -> float:
+    return beat + SW if abs(beat % 0.5 - 0.25) < 1e-6 else beat
+
+
+def note(stem: str, beat: float, dur: float, pitch: int, vel: int, jitter: float = 0.006) -> None:
+    s = max(sw(beat) + rng.normal(0, jitter), 0.0)
+    v = int(np.clip(vel + rng.normal(0, 4), 1, 127))
+    NOTES[stem].append((s, max(dur - 0.03, 0.06), pitch, v))
+
+
+def cc(stem: str, beat: float, num: int, val: int) -> None:
+    CTRL[stem].append((max(beat, 0.0), bytes([0xB0, num, int(np.clip(val, 0, 127))])))
+
+
+def line(stem: str, bar: int, phrase, vel: int, up: int = 0, lead: bool = False) -> None:
+    """phrase = [(bar offset, beat, dur, midi in E)], transposed with the key of the bar it starts in"""
+    for off, pos, dur, m in phrase:
+        bb = bar + off
+        p = m + shift(bb) + up
+        note(stem, B(bb, pos), dur, p, vel + (6 if pos == 0 else 0))
+        if lead:
+            MELODY.append((B(bb, pos), dur, p - up))
+
+
+def bars_of(phrase_bars: list[list[tuple[float, float, int]]]):
+    return [(i, pos, dur, m) for i, bar in enumerate(phrase_bars) for pos, dur, m in bar]
+
+
+# the Aqua Runner hook, from the loop: (16th step from its first bar, steps, midi)
+HOOK = [(0, 6, 83), (6, 2, 85), (8, 8, 88), (16, 6, 85), (22, 2, 83), (24, 8, 80), (32, 6, 83), (38, 2, 80),
+        (40, 8, 78), (48, 4, 80), (52, 4, 83), (56, 8, 78), (64, 20, 85)]
+HOOK_P = [(s // 16, (s % 16) / 4, n / 4, m) for s, n, m in HOOK]
+
+CHORUS_MEL = bars_of([
+    [(0, 1.5, 85), (1.5, .5, 83), (2, 1, 85), (3, 1, 88)],                       # Amaj7
+    [(0, 1.5, 87), (1.5, .5, 85), (2, 2, 83)],                                   # B6
+    [(0, 1, 80), (1, .5, 83), (1.5, 1, 87), (2.5, .5, 85), (3, 1, 83)],          # G#m7
+    [(0, 3, 80), (3, .5, 83), (3.5, .5, 85)],                                    # C#m7
+    [(0, 1.5, 88), (1.5, .5, 85), (2, 1, 81), (3, 1, 80)],                       # F#m9
+    [(0, 1.5, 78), (1.5, .5, 80), (2, 1, 81), (3, .5, 83), (3.5, .5, 85)],       # B7sus4 B7
+    [(0, 2, 88), (2, .5, 87), (2.5, .5, 85), (3, 1, 83)],                        # Emaj9
+    [(0, 1, 80), (1, 1, 83), (2, 1, 86), (3, 1, 85)],                            # E7
+    [(0, 1.5, 85), (1.5, .5, 83), (2, 1, 85), (3, 1, 88)],
+    [(0, 1.5, 87), (1.5, .5, 85), (2, 2, 83)],
+    [(0, 1, 80), (1, .5, 83), (1.5, 1, 87), (2.5, .5, 85), (3, 1, 83)],
+    [(0, 3, 80), (3, .5, 83), (3.5, .5, 85)],
+    [(0, 1.5, 88), (1.5, .5, 85), (2, 1, 81), (3, 1, 80)],
+    [(0, 2, 85), (2, 2, 83)],                                                    # B7sus4
+    [(0, 4, 88)],                                                                # E6/9
+    [(2, .5, 80), (2.5, .5, 83), (3, 1, 85)],                                    # B7sus4, pickup
+])
+STEEL_MEL = bars_of([  # verse 2, over Emaj9 | G#m7 | C#m9 | B6/9 B7sus4
+    [(0, .75, 83), (.75, .75, 80), (1.5, .5, 78), (2, 2, 80)],
+    [(0, .5, 76), (.5, .5, 78), (1, .5, 80), (1.5, .5, 83), (2, 1.5, 87), (3.5, .5, 85)],
+    [(0, 1.5, 83), (1.5, .5, 80), (2, 1, 78), (3, 1, 75)],
+    [(0, 2, 78), (2, .5, 80), (2.5, .5, 83), (3, 1, 85)],
+    [(0, 1.5, 87), (1.5, .5, 85), (2, 1, 83), (3, 1, 80)],
+    [(0, 2, 76), (2, .5, 78), (2.5, .5, 80), (3, 1, 83)],
+    [(0, 1.5, 85), (1.5, .5, 83), (2, 1, 80), (3, .5, 78), (3.5, .5, 80)],
+    [(0, 3, 81), (3, .5, 83), (3.5, .5, 85)],
+])
+VIBES_ANS = [(1, 0, .5, 0), (1, .5, .5, 1), (1, 1, 1.5, 2)]                      # three rising chord tones
+
+
+def write_keys() -> None:
+    for bar in range(1, BARS + 1):
+        s = section(bar)
+        b0 = B(bar)
+        if s in ("intro", "float") or bar >= 85:                   # held chords, soft
+            if bar % 2 == 1 or bar in (56, 85):
+                ln = 8 if bar not in (55, 56) and bar < 85 else 4 + 4 * (bar == 85)
+                for p in voicing(b0):
+                    note("ep", b0, ln, p, 52)
+            continue
+        if bar in (83, 84):
+            pat = [(0, 1.5, 70), (2, 1.5, 60)]
+        elif s == "pre":
+            pat = [(0, .5, 74), (1, .5, 58), (2, .5, 70), (3, .5, 58)] if bar < 31 else \
+                  [(q / 2, .25, 56 + 3 * q) for q in range(8)]
+        else:                                                      # the off-beat house comp
+            pat = [(0, .75, 78), (1.5, .25, 62), (2.75, .5, 70), (3.5, .25, 58)]
+        for pos, ln, v in pat:
+            for p in voicing(b0 + pos):
+                note("ep", b0 + pos, ln, p, v)
+
+
+def write_marimba() -> None:
+    idx = [0, 2, 1, 3, 2, 4, 3, 1]
+    pos = [0, .75, 1.5, 2, 2.75, 3.25, 3.5, 3.75]
+    for bar in range(1, BARS + 1):
+        s = section(bar)
+        if s not in ("verse", "pre", "chorus", "chorus2", "outro") and not (5 <= bar <= 8):
+            continue
+        if bar >= 85:
+            continue
+        b0 = B(bar)
+        if s in ("chorus", "chorus2"):
+            pp = [.5, 1.5, 2.5, 3.5]                               # off-beat pairs under the hook
+            for q in pp:
+                t = tones(b0 + q, 71, 84)
+                for m in t[-2:]:
+                    note("marimba", b0 + q, .25, m, 62)
+            continue
+        if s == "pre":
+            for q in range(8):
+                t = tones(b0 + q / 2, 72, 88)
+                note("marimba", b0 + q / 2, .5, t[(q + bar) % len(t)], 70 + 3 * (bar - 25))
+            continue
+        t = tones(b0, 71, 88)
+        vel = 58 if bar <= 8 else 76
+        for k, (q, i) in enumerate(zip(pos, idx)):
+            if bar % 2 == 0 and k == 7:
+                i = 5
+            note("marimba", b0 + q, .3, t[i % len(t)], vel + (10 if q == int(q) else 0))
+
+
+def write_bass() -> None:
+    ver = [(0, .75, 0), (.75, .25, 12), (1.5, .5, 0), (2, .5, 12), (2.75, .5, 0), (3.5, .5, 7)]
+    cho = [(0, .5, 0), (.5, .25, 12), (1, .5, 0), (1.5, .5, 12), (2, .5, 0), (2.5, .25, 12),
+           (3, .5, 0), (3.5, .5, 12)]
+    for bar in range(1, BARS + 1):
+        s = section(bar)
+        b0 = B(bar)
+        if s == "intro" or bar >= 85 or (s == "float" and bar < 53):
+            if bar >= 85 and bar == 85:
+                note("bass", b0, 8, bass_root(b0), 80)
+            continue
+        if s == "float":
+            if bar in (53, 55):
+                note("bass", b0, 7.5, bass_root(b0), 76)
+            continue
+        if s == "pre" and bar < 31:
+            pat = [(0, 1.5, 0), (2, 1.5, 0), (3.5, .5, 12)]
+        else:
+            pat = cho if s in ("chorus", "chorus2") or bar in (31, 32) else ver
+        for pos, ln, iv in pat:
+            r = bass_root(b0 + pos)
+            note("bass", b0 + pos, ln, r + iv, 96 if pos == 0 else 82)
+
+
+def write_leads() -> None:
+    # verse: vibes answer the marimba, then the Aqua Runner hook on flute (doubled by glock an octave up)
+    for bar in (9, 11, 13, 15):
+        t = tones(B(bar + 1), 76, 92)
+        line("vibes", bar, [(o, p, d, t[1 + i]) for o, p, d, i in VIBES_ANS], 70)
+    line("flute", 17, HOOK_P, 84, lead=True)
+    line("glock", 17, HOOK_P, 46, up=12)
+    line("vibes", 23, [(0, 0, .5, 76), (0, .5, .5, 78), (0, 1, 1, 81), (0, 2.5, .5, 83), (0, 3, 1, 85),
+                       (1, 0, 2, 88), (1, 2.5, .5, 83), (1, 3, 1, 85)], 72)
+    # pre: the strings climb under a swelling CC11
+    for bar in range(25, 33):
+        b0 = B(bar)
+        for p in voicing(b0, 12):
+            note("strings", b0, 4 if bar != 32 else 2, p, 70)
+        if bar == 32:
+            for p in voicing(B(32, 2), 12):
+                note("strings", B(32, 2), 2, p, 76)
+    for k in range(33):
+        cc("strings", B(25) + k, 11, 50 + int(77 * k / 32))
+    cc("strings", B(33), 11, 96)
+    # choruses
+    for start in (33, 65):
+        line("flute", start, CHORUS_MEL, 92, lead=True)
+        line("lead", start, CHORUS_MEL, 60)
+        line("glock", start, CHORUS_MEL, 56, up=12)
+        for bar in range(start, start + 16):
+            b0 = B(bar)
+            for q in (.5, 1.5, 2.5, 3.5):
+                for p in voicing(b0 + q, 24)[-2:]:
+                    note("steel", b0 + q, .25, p, 58)
+            if bar % 2 == 1 or bar == start + 5:
+                for p in voicing(b0, 12):
+                    note("choir", b0, 8 if bar != start + 5 else 4, p, 64)
+            if bar == start + 5:
+                for p in voicing(B(bar, 2), 12):
+                    note("choir", B(bar, 2), 2, p, 64)
+            for p in voicing(b0, 12)[1:]:
+                note("strings", b0, 4, p, 56)
+    # float: kalimba arpeggios, long flute notes, choir
+    for bar in range(49, 57):
+        b0 = B(bar)
+        t = tones(b0, 76, 91)
+        for q in range(8):
+            if q in (3, 7) and bar % 2 == 0:
+                continue
+            note("kalimba", b0 + q / 2 + (.25 if q == 5 else 0), .5, t[[0, 2, 4, 3, 1, 3, 5, 2][q] % len(t)],
+                 70 if q % 4 == 0 else 56)
+        if bar % 2 == 1:
+            for p in voicing(b0, 12):
+                note("choir", b0, 8 if bar < 55 else 4, p, 56)
+        if bar == 56:
+            for p in voicing(b0, 12):
+                note("choir", b0, 4, p, 60)
+    line("flute", 49, [(0, 0, 7, 88), (2, 0, 7, 87), (4, 0, 7, 85), (6, 0, 3.5, 83), (7, 0, 2, 81), (7, 2, 1, 83),
+                       (7, 3, 1, 85)], 70, lead=True)
+    # verse 2: steel pan takes the tune, kalimba sprinkles the gaps
+    line("steel", 57, STEEL_MEL, 84, lead=True)
+    line("kalimba", 57, STEEL_MEL, 46, up=12)
+    # outro: the first chorus phrase on flute, landing on the tonic (F by now)
+    line("flute", 81, CHORUS_MEL[:15] + [(4, 0, 7.5, 88)], 84, lead=True)
+    line("glock", 81, CHORUS_MEL[:15] + [(4, 0, 4, 88)], 48, up=12)
+    for bar in range(81, 87):
+        b0 = B(bar)
+        if bar <= 85:
+            for p in voicing(b0, 12):
+                note("choir", b0, 4 if bar < 85 else 8, p, 58)
+        if bar >= 83:
+            t = tones(b0, 76, 91)
+            for q in range(8):
+                note("kalimba", b0 + q / 2, .5, t[[0, 2, 4, 3, 1, 3, 5, 2][q] % len(t)], 56 - 4 * (bar - 83))
+    # the pad under everything except the choruses, which have the choir
+    for bar in range(1, 86, 2):
+        if section(bar) in ("chorus", "chorus2"):
+            continue
+        b0 = B(bar)
+        for p in voicing(b0):
+            note("pad", b0, 8 if bar < 85 else 8, p, 60)
+
+
+# ------------------------------------------------------------------ midi + fluidsynth
+def vlq(n: int) -> bytes:
+    out = [n & 0x7F]
+    n >>= 7
+    while n:
+        out.append(0x80 | (n & 0x7F))
+        n >>= 7
+    return bytes(reversed(out))
+
+
+def chunk(ev: list[tuple[int, int, bytes]]) -> bytes:
+    ev.sort(key=lambda e: (e[0], e[1]))
+    body, last = b"", 0
+    for tick, _o, msg in ev:
+        body += vlq(tick - last) + msg
+        last = tick
+    body += vlq(0) + b"\xff\x2f\x00"
+    return b"MTrk" + struct.pack(">I", len(body)) + body
+
+
+def tempo_track() -> bytes:
+    return chunk([(0, 0, b"\xff\x51\x03" + int(60e6 / BPM).to_bytes(3, "big")),
+                  (0, 0, bytes([0xFF, 0x58, 4, 4, 2, 24, 8]))])
+
+
+def stem_track(name: str) -> bytes:
+    prog, ch, rev = STEMS[name]
+    ev = [(0, 0, bytes([0xFF, 0x03, len(name)]) + name.encode()),
+          (0, 0, bytes([0xB0 | ch, 0, 0])), (0, 0, bytes([0xC0 | ch, prog])),
+          (0, 0, bytes([0xB0 | ch, 7, 100])), (0, 0, bytes([0xB0 | ch, 91, rev])), (0, 0, bytes([0xB0 | ch, 93, 0]))]
+    for beat, msg in CTRL[name]:
+        ev.append((int(beat * PPQ), 0, bytes([msg[0] | ch]) + msg[1:]))
+    for start, dur, p, vel in NOTES[name]:
+        ev.append((int(start * PPQ), 2, bytes([0x90 | ch, p, vel])))
+        ev.append((int((start + dur) * PPQ), 1, bytes([0x80 | ch, p, 0])))
+    return chunk(ev)
+
+
+def smf(tracks: list[bytes]) -> bytes:
+    return b"MThd" + struct.pack(">IHHH", 6, 1, len(tracks), PPQ) + b"".join(tracks)
+
+
+def render(name: str, tmp: Path) -> np.ndarray:
+    mid, wav = tmp / f"{name}.mid", tmp / f"{name}.wav"
+    mid.write_bytes(smf([tempo_track(), stem_track(name)]))
+    subprocess.run(["fluidsynth", "-ni", "-q", "-a", "null", "-r", str(SR), "-g", "0.7",
+                    "-o", "synth.reverb.active=1", "-o", "synth.reverb.room-size=0.8",
+                    "-o", "synth.reverb.damp=0.3", "-o", "synth.reverb.width=1.0",
+                    "-o", "synth.reverb.level=0.8", "-o", "synth.chorus.active=1",
+                    "-F", str(wav), str(SF2), str(mid)],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    x, sr = sf.read(wav, dtype="float32", always_2d=True)
+    assert sr == SR
+    out = np.zeros((N, 2), np.float32)
+    n = min(N, len(x))
+    out[:n] = x[:n, :2]
+    if name == "flute":
+        out = iowa_lead.sampled_stem("flute", NOTES[name], CTRL[name], SPB, out, STEMS[name][2])
+    return out
+
+
+# ------------------------------------------------------------------ dsp
+def db(x: float) -> float:
+    return 10 ** (x / 20)
+
+
+def filt(x, kind, f, order=2):
+    return signal.sosfilt(signal.butter(order, f, kind, fs=SR, output="sos"), x, axis=0).astype(np.float32)
+
+
+def sweep(x: np.ndarray, pts: list[tuple[float, float]], block: int = 512) -> np.ndarray:
+    """a lowpass whose cutoff follows (seconds, Hz) points, blockwise with the filter state carried"""
+    ts, fs = zip(*pts)
+    out = np.empty_like(x)
+    zi = np.zeros((1, 2, 2))
+    for a in range(0, len(x), block):
+        fc = float(np.interp(a / SR, ts, fs))
+        if fc >= 19000:
+            out[a:a + block] = x[a:a + block]
+            zi[:] = 0
+            continue
+        sos = signal.butter(2, fc, "lowpass", fs=SR, output="sos")
+        out[a:a + block], zi = signal.sosfilt(sos, x[a:a + block], axis=0, zi=zi)
+    return out
+
+
+def env(pts: list[tuple[float, float]]) -> np.ndarray:
+    ts, vs = zip(*pts)
+    return np.interp(np.arange(N) / SR, ts, vs).astype(np.float32)
+
+
+def loud(x: np.ndarray) -> float:
+    return pyln.Meter(SR).integrated_loudness(x)
+
+
+def level(x: np.ndarray, lufs: float) -> np.ndarray:
+    have = loud(x)
+    return (x * db(lufs - have)).astype(np.float32) if np.isfinite(have) else x
+
+
+def true_peak_db(x: np.ndarray) -> float:
+    return 20 * np.log10(np.max(np.abs(signal.resample_poly(x, 4, 1, axis=0))) + 1e-12)
+
+
+def pan(x: np.ndarray, p: float) -> np.ndarray:
+    """mono -> stereo, p in -1..1"""
+    return np.stack([x * np.sqrt((1 - p) / 2), x * np.sqrt((1 + p) / 2)], 1).astype(np.float32)
+
+
+def reverb(x: np.ndarray, rt60: float, seed: int, lp: float = 7000) -> np.ndarray:
+    r = np.random.default_rng(seed)
+    n = int(rt60 * SR)
+    t = np.arange(n) / SR
+    ir = r.standard_normal((n, 2)) * np.exp(-6.9 * t / rt60)[:, None]
+    ir[: int(0.012 * SR)] = 0
+    ir = filt(ir, "lowpass", lp)
+    ir /= np.sqrt(np.sum(ir ** 2, axis=0))
+    return np.stack([signal.fftconvolve(x[:, c], ir[:, c])[:N] for c in range(2)], 1).astype(np.float32)
+
+
+def echo(x: np.ndarray, beats: float, fb: float = 0.35, taps: int = 6) -> np.ndarray:
+    d = int(beats * SPB * SR)
+    out = np.zeros_like(x)
+    for k in range(1, taps + 1):
+        g = fb ** k
+        sl = x[:N - d * k] * g
+        if k % 2:
+            sl = sl[:, ::-1]                                   # ping-pong
+        out[d * k:] += sl
+    return filt(filt(out, "highpass", 400), "lowpass", 6000)
+
+
+def duck(times: list[float], depth_db: float, release: float = 0.16) -> np.ndarray:
+    g = np.ones(N, np.float32)
+    n = int(release * 3 * SR)
+    shape = 1 - (1 - db(-depth_db)) * np.exp(-np.arange(n) / (release * SR))
+    for t in times:
+        a = int(t * SR)
+        m = min(n, N - a)
+        if m > 0:
+            g[a:a + m] = np.minimum(g[a:a + m], shape[:m])
+    return g[:, None]
+
+
+def place(out: np.ndarray, x: np.ndarray, beat: float, gain: float, p: float = 0.0) -> None:
+    a = int(round(sw(beat) * SPB * SR + rng.normal(0, 0.0015) * SR))
+    a = max(a, 0)
+    m = min(len(x), N - a)
+    if m > 0:
+        out[a:a + m] += pan(x[:m] * gain, p)
+
+
+def load(rel: str) -> np.ndarray:
+    x, sr = sf.read(KIT / rel, dtype="float32", always_2d=True)
+    x = x.mean(axis=1)
+    if sr != SR:
+        x = signal.resample_poly(x, SR, sr).astype(np.float32)
+    return x / (np.abs(x).max() + 1e-9)
+
+
+# ------------------------------------------------------------------ drums
+def drums() -> tuple[dict[str, np.ndarray], list[float]]:
+    k = {"kick": load("tr909/tr909_kick.wav"), "clap": load("tr808/handclap.wav"), "snare": load("tr909/snare.wav"),
+         "hat": load("tr909/hat-c.wav"), "open": load("tr909/hat-o.wav"), "shaker": load("latin/shaker_1.wav"),
+         "bongo_h": load("latin/bongo_h.wav"), "bongo_l": load("latin/bongo_l.wav"), "rim": load("tr808/rimshot.wav"),
+         "tamb": load("latin/tamb_shk.wav"), "clave": load("tr808/clave.wav"), "tri": load("latin/triangle.wav")}
+    st = {n: np.zeros((N, 2), np.float32) for n in ("kick", "clap", "hats", "perc")}
+    kicks: list[float] = []
+    for bar in range(1, BARS + 1):
+        s = section(bar)
+        b0 = B(bar)
+        full = s in ("verse", "chorus", "verse2", "chorus2") or bar in (81, 82)
+        if bar <= 4 or bar >= 85 or (s == "float" and bar < 53):
+            continue
+        # kick
+        if s == "pre" and bar < 31:
+            kq = [0, 2]
+        elif s == "float" or bar in (83, 84):
+            kq = [0, 1, 2, 3] if bar not in (83, 84) else []
+        else:
+            kq = [0, 1, 2, 3]
+        for q in kq:
+            place(st["kick"], k["kick"], b0 + q, 1.0 if s != "float" else 0.6)
+            kicks.append(sw(b0 + q) * SPB)
+        if bar == 32:
+            for q in (2.5, 3, 3.25, 3.5, 3.75):
+                place(st["kick"], k["kick"], b0 + q, 0.8)
+        # backbeat
+        if full or (5 <= bar <= 8):
+            for q in (1, 3):
+                place(st["clap"], k["clap"], b0 + q, 0.9, 0.05)
+            if s in ("chorus", "chorus2"):
+                place(st["clap"], k["snare"], b0 + 3, 0.35)
+        elif s == "pre" and bar < 31:
+            place(st["clap"], k["clap"], b0 + 2, 0.9)
+        if bar in (31, 32) or bar in (47, 48, 56, 64, 79):       # the roll / fills into the next section
+            steps = 16 if bar in (32, 56, 64) else 8
+            start = 0 if bar in (31, 32, 56) else 2
+            for j in range(int((4 - start) * steps / 4)):
+                q = start + j * 4 / steps
+                v = 0.25 + 0.65 * (q / 4) ** 1.5
+                place(st["clap"], k["snare"], b0 + q, v, rng.uniform(-0.2, 0.2))
+        # hats
+        for j in range(16):
+            q = j / 4
+            if s in ("pre",) and bar < 31 and j % 2:
+                continue
+            if s == "float" and j % 2:
+                continue
+            v = [0.75, 0.3, 0.5, 0.35][j % 4]
+            if bar <= 8:
+                v *= 0.7
+            place(st["hats"], k["hat"] if j % 4 != 2 or not full else k["open"], b0 + q,
+                  v * (0.55 if (j % 4 == 2 and full) else 1), 0.25)
+            place(st["perc"], k["shaker"], b0 + q, 0.35 * [1, 0.5, 0.8, 0.5][j % 4], -0.35)
+        if s in ("chorus", "chorus2"):
+            for j in range(16):
+                place(st["perc"], k["tamb"], b0 + j / 4, 0.3 * [0.6, 0.4, 1, 0.4][j % 4], 0.45)
+        if full and s != "outro":
+            for q, nm, v, p in [(0.75, "bongo_h", .5, .5), (1.5, "bongo_l", .55, .4), (2.25, "bongo_h", .4, .5),
+                                (3.5, "bongo_h", .5, .5), (3.75, "bongo_l", .45, .4)]:
+                place(st["perc"], k[nm], b0 + q, v, p)
+            for q in ((0.75, 2.5) if bar % 2 else (1.75, 3.25)):
+                place(st["perc"], k["rim"], b0 + q, 0.35, -0.5)
+            if bar % 4 == 1:
+                place(st["perc"], k["tri"], b0, 0.3, 0.6)
+        if s == "verse2" or bar in (5, 6, 7, 8):
+            for q in (0, 1.5, 3):
+                place(st["perc"], k["clave"], b0 + q, 0.4, -0.55)
+    return st, kicks
+
+
+# ------------------------------------------------------------------ synthesized atmosphere
+def fm_bell(f: float, dur: float, idx: float = 2.2, ratio: float = 3.5, tau: float = 0.9) -> np.ndarray:
+    t = np.arange(int(dur * SR)) / SR
+    I = idx * np.exp(-t / (tau * 0.35))
+    return (np.sin(2 * np.pi * f * t + I * np.sin(2 * np.pi * f * ratio * t)) * np.exp(-t / tau)
+            * np.minimum(t / 0.002, 1)).astype(np.float32)
+
+
+def mtof(m: float) -> float:
+    return 440.0 * 2 ** ((m - 69) / 12)
+
+
+def glass(out: np.ndarray, beat: float, m: int, gain: float, p: float, tau: float = 0.9) -> None:
+    x = fm_bell(mtof(m), tau * 4, tau=tau)
+    a = int(beat * SPB * SR)
+    n = min(len(x), N - a)
+    if n > 0:
+        out[a:a + n] += pan(x[:n] * gain, p)
+
+
+def chimes() -> np.ndarray:
+    """the boot chime (bar 1), the glass arpeggio (intro, float, outro) and the closing chime"""
+    out = np.zeros((N, 2), np.float32)
+    for i, m in enumerate([64, 71, 76, 80, 83, 88]):              # E major, rising like a desktop starting up
+        glass(out, 0.3 * i, m + 12 * (m < 70), 0.9 - 0.08 * i, -0.6 + 0.24 * i, tau=2.4)
+    for bar in list(range(1, 9)) + list(range(49, 57)) + list(range(81, 85)):
+        b0 = B(bar)
+        t = tones(b0, 84, 99)
+        for j in range(8):
+            if bar <= 2 and j < 4:
+                continue
+            glass(out, b0 + j / 2, t[(j * 2 + j // 4 + bar) % len(t)], 0.28 if j % 2 else 0.4,
+                  0.6 * np.sin(j * 1.3 + bar), tau=0.5)
+    for i, m in enumerate([95, 88, 84, 81, 77]):                  # closing chime, falling in F
+        glass(out, B(85) + 0.35 * i, m, 0.7, 0.5 - 0.25 * i, tau=2.6)
+    return out
+
+
+PENT = [76, 78, 80, 83, 85, 88, 90, 92, 95]                       # E major pentatonic
+
+
+def bubbles() -> np.ndarray:
+    """rising bubbles in key; a stream while floating and at the ends"""
+    out = np.zeros((N, 2), np.float32)
+    dens = {"intro": 10, "verse": 3, "pre": 5, "chorus": 3, "float": 18, "verse2": 4, "chorus2": 3, "outro": 12}
+    for bar in range(1, BARS + 1):
+        r = np.random.default_rng(1000 + bar)
+        for _ in range(dens[section(bar)] if bar < 86 else 6):
+            a = int(sec_t(bar) * SR + r.uniform(0, 4 * SPB * SR))
+            dur = r.uniform(0.03, 0.1)
+            n = min(int(dur * SR), N - a)
+            if n <= 0:
+                continue
+            t = np.arange(n) / SR
+            f0 = mtof(r.choice(PENT) + shift(bar))
+            ph = 2 * np.pi * np.cumsum(f0 * (1 + 2.4 * t / dur)) / SR
+            x = np.sin(ph) * np.sin(np.pi * t / dur) ** 2 * r.uniform(0.35, 1)
+            out[a:a + n] += pan(x, r.uniform(-0.8, 0.8))
+    return out
+
+
+def drops() -> np.ndarray:
+    """water drops: a fast upward blip with a little splash, mostly in the quiet parts"""
+    out = np.zeros((N, 2), np.float32)
+    r = np.random.default_rng(55)
+    for bar in range(1, BARS + 1):
+        cnt = {"intro": 4, "float": 5, "outro": 3}.get(section(bar), 1 if bar % 2 else 0)
+        for _ in range(cnt):
+            a = int(sec_t(bar) * SR + r.uniform(0, 4 * SPB * SR))
+            n = min(int(0.12 * SR), N - a)
+            if n <= 0:
+                continue
+            t = np.arange(n) / SR
+            f = r.uniform(900, 1700) * (1 + 1.8 * (1 - np.exp(-t / 0.012)))
+            x = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.025)
+            out[a:a + n] += pan(x, r.uniform(-0.9, 0.9))
+    return out
+
+
+def air() -> np.ndarray:
+    """sunlit air: bright filtered noise, breathing every 4 bars"""
+    r = np.random.default_rng(72)
+    x = filt(filt(r.standard_normal((N, 2)).astype(np.float32), "highpass", 6500), "lowpass", 14000)
+    t = np.arange(N) / SR
+    return (x * (0.6 + 0.4 * np.sin(2 * np.pi * t / (16 * SPB)))[:, None]).astype(np.float32)
+
+
+def whooshes() -> np.ndarray:
+    """noise risers into 33, 57, 65 and 81, a crash-like splash on each downbeat"""
+    out = np.zeros((N, 2), np.float32)
+    r = np.random.default_rng(31)
+    for bar, ln in [(33, 4), (57, 2), (65, 4), (81, 2), (9, 2)]:
+        a, b = int(sec_t(bar - ln) * SR), int(sec_t(bar) * SR)
+        n = b - a
+        nz = r.standard_normal((n, 2)).astype(np.float32)
+        ramp = np.linspace(0, 1, n) ** 2.2
+        y = np.zeros_like(nz)
+        for i, (lo, hi) in enumerate([(0, .5), (.5, .8), (.8, 1.0)]):  # brighten in three steps
+            s0, s1 = int(lo * n), int(hi * n)
+            y[s0:s1] = filt(nz, "bandpass", [600 + 2500 * i, 3000 + 4500 * i])[s0:s1]
+        out[a:b] += y * ramp[:, None]
+        m = min(int(2.2 * SR), N - b)
+        t = np.arange(m) / SR
+        crash = filt(r.standard_normal((m, 2)).astype(np.float32), "highpass", 4500) * np.exp(-t / 0.55)[:, None]
+        out[b:b + m] += crash * 0.9
+    return out
+
+
+# ------------------------------------------------------------------ mix
+LEVELS = {  # integrated LUFS of each stem before the master
+    "kick": -20.0, "clap": -27.0, "hats": -31.0, "perc": -30.5,
+    "bass": -21.5, "ep": -25.5, "marimba": -25.5, "glock": -32.0, "vibes": -27.5, "steel": -28.0,
+    "kalimba": -28.0, "choir": -30.0, "strings": -30.0, "pad": -31.0, "lead": -34.0, "flute": -22.5,
+    "chimes": -28.0, "bubbles": -32.5, "drops": -35.0, "air": -45.0, "fx": -31.0,
+}
+SENDS = {  # (hall, echo) amounts
+    "clap": (.25, 0), "perc": (.15, 0), "hats": (.05, 0), "ep": (.2, .12), "marimba": (.2, .18),
+    "glock": (.3, .3), "vibes": (.3, .25), "steel": (.25, .2), "kalimba": (.35, .3), "choir": (.4, 0),
+    "strings": (.3, 0), "pad": (.4, 0), "flute": (.3, .22), "lead": (.2, .25), "chimes": (.45, .35),
+    "bubbles": (.3, .3), "drops": (.35, .25), "fx": (.3, 0),
+}
+GROUP = {"kick": "drums", "clap": "drums", "hats": "drums", "perc": "drums", "bass": "bass",
+         "chimes": "atmos", "bubbles": "atmos", "drops": "atmos", "air": "atmos", "fx": "atmos"}
+
+
+def section_lufs(y: np.ndarray) -> dict[str, float]:
+    return {s: round(loud(y[int(sec_t(a) * SR):int(sec_t(b + 1) * SR)]), 2) for s, a, b in SECTIONS}
+
+
+def fits() -> list[tuple[float, int, str]]:
+    """lead notes of a quarter or longer that clash with their chord: outside the key, or a semitone above a
+    chord tone (b9 rub)"""
+    bad = []
+    for beat, dur, p in MELODY:
+        if dur < 1:
+            continue
+        name, k = chord_at(beat)
+        ct = {(c + k) % 12 for c in CH[name][1]}
+        scale = {(c + k) % 12 for c in E_MAJOR} | ct
+        pc = p % 12
+        if pc not in scale or (pc not in ct and (pc - 1) % 12 in ct):
+            bad.append((beat, p, name))
+    return bad
+
+
+def main() -> int:
+    for d in ("stems", "exports"):
+        (OUT / d).mkdir(parents=True, exist_ok=True)
+    write_keys()
+    write_marimba()
+    write_bass()
+    write_leads()
+    (OUT / "skyport.mid").write_bytes(smf([tempo_track()] + [stem_track(n) for n in STEMS]))
+
+    print("render", flush=True)
+    with tempfile.TemporaryDirectory() as td:
+        st = {n: render(n, Path(td)) for n in STEMS}
+    kit, kicks = drums()
+    st.update(kit)
+    st["chimes"], st["bubbles"], st["drops"], st["air"], st["fx"] = chimes(), bubbles(), drops(), air(), whooshes()
+
+    # tone
+    st["kick"] = filt(st["kick"], "highpass", 35)
+    st["hats"] = filt(st["hats"], "highpass", 6000)
+    st["bass"] = filt(filt(st["bass"], "highpass", 35), "lowpass", 5000)
+    st["ep"] = filt(st["ep"], "highpass", 150)
+    st["marimba"] = filt(st["marimba"], "highpass", 250)
+    st["pad"] = filt(filt(st["pad"], "highpass", 180), "lowpass", 5000)
+    st["strings"] = filt(st["strings"], "highpass", 220)
+    st["choir"] = filt(st["choir"], "highpass", 250)
+    st["lead"] = filt(filt(st["lead"], "highpass", 400), "lowpass", 6000)
+    st["chimes"] = filt(st["chimes"], "highpass", 300)
+    # the kit comes in through a lowpass over bars 5-8; the pre opens up toward the chorus
+    st["kick"] = sweep(st["kick"], [(0, 300), (sec_t(9) - 1, 300), (sec_t(9), 20000)])
+    for n in ("clap", "hats", "perc"):
+        st[n] = sweep(st[n], [(0, 500), (sec_t(9) - 0.2, 6000), (sec_t(9), 20000)])
+    for n in ("ep", "marimba", "bass"):
+        st[n] = sweep(st[n], [(0, 20000), (sec_t(25), 20000), (sec_t(25) + .01, 1800), (sec_t(32), 9000),
+                              (sec_t(33) - .01, 9000), (sec_t(33), 20000)])
+    # off-beat pump
+    pump = duck(kicks, 4.5)
+    for n in ("bass", "ep", "pad", "strings", "choir", "marimba"):
+        st[n] = st[n] * (pump if n != "bass" else duck(kicks, 7.0, 0.11))
+
+    measured, groups = {}, {g: np.zeros((N, 2), np.float32) for g in ("drums", "bass", "music", "atmos")}
+    hall_in, echo_in = np.zeros((N, 2), np.float32), np.zeros((N, 2), np.float32)
+    for n, x in st.items():
+        x = level(x, LEVELS[n])
+        measured[n] = round(loud(x), 2)
+        sf.write(OUT / "stems" / f"{n}.wav", x, SR, subtype="PCM_24")
+        h, e = SENDS.get(n, (0, 0))
+        hall_in += x * h
+        echo_in += x * e
+        groups[GROUP.get(n, "music")] += x
+    ret = reverb(hall_in, 2.6, 7) * 0.7 + echo(echo_in, 0.75) * 0.6
+    # the drums sit a touch lower in the float; the whole mix closes at the end
+    groups["drums"] *= env([(0, 1), (sec_t(49), 1), (sec_t(49) + .1, 0.7), (sec_t(57) - .1, 0.7),
+                            (sec_t(57), 1), (LENGTH_S, 1)])[:, None]
+    mix = sum(groups.values()) + ret
+    mix = filt(mix, "highpass", 38)
+    mix = mix + 0.4 * filt(mix, "bandpass", [2000, 5500]) + 0.45 * filt(mix, "highpass", 4500) + 0.25 * filt(mix, "highpass", 9000)   # glossy air shelf
+
+    # master: glue, gentle saturation, brickwall
+    meter = pyln.Meter(SR)
+    mix *= db(TARGET_LUFS - 1.5 - meter.integrated_loudness(mix))
+    mix = np.tanh(mix * 1.15) / 1.15
+    mix = mix.astype(np.float32)
+    end = env([(0, 0), (0.05, 1), (LENGTH_S - 2.2, 1), (LENGTH_S, 0)])
+    mix *= end[:, None]
+
+    def limit(y: np.ndarray, ceil_db: float) -> np.ndarray:
+        c = db(ceil_db)
+        pk = np.abs(signal.resample_poly(y, 4, 1, axis=0)).max(axis=1).reshape(-1, 4).max(axis=1)[:len(y)]
+        g = np.minimum(1.0, c / np.maximum(pk, 1e-9))
+        g = ndimage.minimum_filter1d(g, int(0.003 * SR), origin=0)
+        rel = np.exp(-1 / (0.08 * SR))
+        g = signal.lfilter([1 - rel], [1, -rel], g[::-1])[::-1]           # attack before the peak
+        g = np.minimum(g, ndimage.minimum_filter1d(np.minimum(1.0, c / np.maximum(pk, 1e-9)), 32))
+        return (y * g[:, None]).astype(np.float32)
+
+    for _ in range(4):
+        mix *= db(TARGET_LUFS - meter.integrated_loudness(mix))
+        mix = limit(mix, -1.2)
+    tp = true_peak_db(mix)
+    if tp > -1.0:
+        mix *= db(-1.0 - tp)
+    mix = mix.astype(np.float32)
+
+    base = OUT / "exports" / f"Skyport 97 - {ARTIST}"
+    wav = base.with_suffix(".wav")
+    sf.write(wav, mix, SR, subtype="PCM_24")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-c:a", "libmp3lame", "-b:a", "320k",
+                    "-metadata", f"title={TITLE}", "-metadata", f"artist={ARTIST}", "-metadata", "genre=Electronic",
+                    "-metadata", "date=2026", str(base.with_suffix(".mp3"))], check=True)
+
+    lufs, tp, dur = meter.integrated_loudness(mix), true_peak_db(mix), len(mix) / SR
+    secs = section_lufs(mix)
+    bad = fits()
+    pre_end = int((sec_t(5) - 0.05) * SR)
+    checks = {
+        "length 2:52 (172.000 s)": abs(dur - 172.0) < 0.001,
+        "loudness -11 +/- 0.5 LUFS": abs(lufs - TARGET_LUFS) <= 0.5,
+        "true peak <= -1.0 dBTP": tp <= -0.95,
+        "every stem has audio": all(np.abs(x).max() > 1e-4 for x in st.values()),
+        "no drums before bar 5": max(np.abs(st[n][:pre_end]).max() for n in ("kick", "clap", "hats", "perc")) < 1e-4,
+        "float >= 3 LU under the choruses": min(secs["chorus"], secs["chorus2"]) - secs["float"] >= 3,
+        "every lead note fits its chord": not bad,
+        "Aqua Runner hook kept note for note": [m for *_x, m in HOOK_P] == [m for *_x, m in HOOK],
+        "ends in F (key lift held)": chord_at(B(85))[1] == 1,
+    }
+    for k, ok in checks.items():
+        print(f"{'ok  ' if ok else 'FAIL'} {k}")
+    if bad:
+        print("clashes:", bad[:12])
+    print("sections", secs)
+    print(f"{sum(checks.values())}/{len(checks)} checks, {lufs:.2f} LUFS, TP {tp:.2f} dBTP, "
+          f"{int(dur // 60)}:{dur % 60:05.2f}")
+    info = {"title": TITLE, "artist": ARTIST, "bpm": BPM, "key": "E major -> F major (bar 72)", "bars": BARS,
+            "sections": SECTIONS, "levels_lufs": measured, "sections_lufs": secs,
+            "checks": {"lufs": round(lufs, 2), "true_peak_db": round(tp, 2), "length_s": dur, "pass": checks},
+            "exports": [str(base.with_suffix(e).relative_to(ROOT)) for e in (".wav", ".mp3")]}
+    (OUT / "render_info.json").write_text(json.dumps(info, indent=1, default=float))
+    return 0 if all(checks.values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
