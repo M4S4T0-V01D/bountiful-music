@@ -34,6 +34,7 @@ from bountiful.daw import observatory as OB  # noqa: E402
 from bountiful.daw import panels as P  # noqa: E402
 from bountiful.daw import record as RP  # noqa: E402
 from bountiful.daw import setup as SU  # noqa: E402
+from bountiful.daw import sounds as SN  # noqa: E402
 from bountiful.daw import views as V  # noqa: E402
 
 APP_ID = "dev.m4s4t0.bountiful"
@@ -108,6 +109,8 @@ def TABS(win) -> list[tuple[QWidget, str, str]]:
         (helped(win.obs, "Where songs come from: the shortlist of ideas, your ratings, what the producer changed, the "
                          "song's sections over its spectrum, and new takes on any 4 bars."),
          "Ideas and history", "ideas, ratings, family tree and branching (was: Observatory)"),
+        *([(win.sounds, "LMMS sounds", "the presets and synths of LMMS: hear them, give one to a part")]
+          if win.sounds.ok else []),
         (win.notes, "Notes", "the open track's notes file"),
     ]
 
@@ -151,6 +154,7 @@ class Window(QMainWindow):
         self.game = GP.GamePanel(self)
         self.start = SP.StartPanel(self)
         self.record = RP.RecordPanel(self)
+        self.sounds = SN.SoundsPanel(self)
         self.tabs = QTabWidget()
         for w, name, tip in TABS(self):
             self.tabs.setTabToolTip(self.tabs.addTab(w, name), tip)
@@ -374,6 +378,7 @@ class Window(QMainWindow):
         self.game.set_track(tr)
         self._track_source(keep)
         self.obs.set_track(tr)
+        self.sounds.set_track(tr)
         self.fill_library()
         self.start.refresh()
         if self.tabs.currentWidget() is not self.game:
@@ -731,6 +736,33 @@ def smoke(win: Window, app: QApplication) -> int:
             or ("Ready" in su.summary.text()) != r["ready"]:
         problems.append(f"setup dialog: {su.summary.text()}")
     su.hide()
+    # LMMS sounds: search, hear a preview, give one to a part of a scratch copy of the open song, take it back
+    sn = win.sounds
+    if sn.ok:
+        sn.q.setText("marimba")
+        if not sn.list.topLevelItemCount():
+            problems.append("LMMS sounds: no marimba")
+        elif sn.selected().get("preview"):
+            sn.preview()
+            if win.now_playing != "audition":
+                problems.append("LMMS sounds: preview did not play")
+        if win.track and (win.track.folder / "instruments.toml").exists():
+            import shutil
+            scratch = Path(tempfile.mkdtemp())
+            shutil.copy(win.track.folder / "instruments.toml", scratch)
+            sn.track = M.Track(scratch, "Scratch", 120.0, {})
+            sn.set_track(sn.track)
+            if sn.parts.topLevelItemCount():
+                sn.parts.setCurrentItem(sn.parts.topLevelItem(0))
+                part = sn.part()
+                SN.LS.set_part(scratch, part, sn.selected(), tuned=False, log=lambda *_: None)
+                if SN.LS.parts(scratch)[part]["kind"] != "lmms":
+                    problems.append("LMMS sounds: set_part")
+                sn.restore()
+                if SN.LS.parts(scratch)[part]["kind"] == "lmms":
+                    problems.append("LMMS sounds: restore")
+            sn.set_track(win.track)
+        win.player.stop()
     tmp = Path(tempfile.mkdtemp())
     t = M.Track(tmp, "Smoke", 120.0, {"lead": [M.Note(0, 1, 60, 0.8)], "drums": [M.Note(0, 0.25, 36, 0.9)]})
     t.save_midi()

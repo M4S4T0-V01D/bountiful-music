@@ -19,9 +19,12 @@ The last chorus climbs a semitone (E -> F), and the song ends in F.
 86 bars at 120 bpm = 172.0 s = 2:52.
 Instruments: GeneralUser GS through fluidsynth, the flute through the University of Iowa samples, drums from
 samples/drummachines (909, 808, latin), atmosphere synthesized.
+With --lmms the same song is played by LMMS instead of the soundfont (LMMS_VOICES: a DX Rhodes, the STK marimba
+and vibraphone, ZynAddSubFX steel drums, bells, choir, strings, pad and bass, a TripleOscillator square lead), in
+one headless LMMS run; a stem LMMS can't play falls back to fluidsynth.
 
-Run: .venv/bin/python bountiful/skyport.py
-Out: tracks/skyport-97/{skyport.mid, stems/, exports/, render_info.json}
+Run: .venv/bin/python bountiful/skyport.py [--lmms]
+Out: tracks/skyport-97/ (or tracks/skyport-97-lmms/): {skyport.mid, stems/, exports/, render_info.json}
 """
 from __future__ import annotations
 
@@ -43,8 +46,20 @@ import paths
 ROOT = Path(__file__).resolve().parent.parent
 SF2 = paths.SAMPLES / "sf2" / "GeneralUser-GS.sf2"
 KIT = paths.SAMPLES / "drummachines"
-OUT = ROOT / "tracks" / "skyport-97"
+LMMS = "--lmms" in sys.argv[1:]
+OUT = ROOT / "tracks" / ("skyport-97-lmms" if LMMS else "skyport-97")
 TITLE, ARTIST = "Skyport '97", "M4S4T0"
+LMMS_VOICES = {  # --lmms: the sound each stem gets (lmms_sounds ids); the flute stays on the Iowa samples
+    "ep": "zynaddsubfx-rhodes-dx-rhodes-2", "marimba": "mallets-stk-physical-models-marimba",
+    "glock": "zynaddsubfx-laba170bank-pianobell","vibes": "mallets-stk-physical-models-vibraphone",
+    "steel": "zynaddsubfx-olivers-100-steel-drums", "kalimba": "zynaddsubfx-plucked-plucked-1",
+    "choir": "zynaddsubfx-choirandvoice-ahh-choir-1", "strings": "zynaddsubfx-collection-slow-strings",
+    "pad": "zynaddsubfx-pads-soft-pad", "bass": "zynaddsubfx-bass-bass-3-analog",
+    "lead": "lmms-tripleoscillator-square",
+}
+LMMS_HALL = 0.12
+LMMS_LOWPASS = {"marimba": 4500}   # the STK marimba rings at ~8.8 kHz on every hit
+# (the STK bars - uniform/tuned bar, glass - don't fit the glock's register: their pitch doesn't read as the notes)
 
 SR = 44100
 BPM = 120
@@ -451,6 +466,38 @@ def render(name: str, tmp: Path) -> np.ndarray:
     return out
 
 
+def expression(name: str) -> np.ndarray:
+    """the stem's CC11 as a gain curve (GM expression: amplitude goes with (value/127)^2)"""
+    pts = [(0.0, 1.0)] + [(b * SPB, (m[2] / 127) ** 2) for b, m in CTRL[name] if m[1] == 11]
+    pts = sorted(pts)
+    return env(pts + [(LENGTH_S, pts[-1][1])])
+
+
+def render_lmms(names: list[str]) -> dict[str, np.ndarray]:
+    """the stems in LMMS_VOICES, in one headless LMMS run; any LMMS can't play is left out (fluidsynth plays it)"""
+    import lmms_sounds as LS
+    eng = paths.bundled_engine("lmms")
+    es = {n: LS.get(LMMS_VOICES[n]) for n in names}
+    up = LS.tune(list(es.values()))
+    parts = {n: (LS.voice(e), [(int(round(b * eng.TPB)), max(int(round(d * eng.TPB)), 1), p - 12 + up[e["id"]],
+                                int(40 + 120 * v / 127)) for b, d, p, v in NOTES[n]]) for n, e in es.items()}
+    try:
+        out = eng.render_parts(parts, BPM, N, SR)
+    except Exception as ex:
+        print(f"LMMS failed, fluidsynth plays everything: {ex}", flush=True)
+        return {}
+    for n in list(out):
+        if np.abs(out[n]).max() < 1e-4:
+            print(f"LMMS left {n} silent, fluidsynth plays it", flush=True)
+            del out[n]
+            continue
+        if CTRL[n]:
+            out[n] = out[n] * expression(n)[:, None]
+        if n in LMMS_LOWPASS:
+            out[n] = filt(out[n], "lowpass", LMMS_LOWPASS[n], 4)
+    return out
+
+
 # ------------------------------------------------------------------ dsp
 def db(x: float) -> float:
     return 10 ** (x / 20)
@@ -777,8 +824,11 @@ def main() -> int:
     (OUT / "skyport.mid").write_bytes(smf([tempo_track()] + [stem_track(n) for n in STEMS]))
 
     print("render", flush=True)
+    st = render_lmms([n for n in STEMS if n in LMMS_VOICES]) if LMMS else {}
+    by_lmms = sorted(st)
     with tempfile.TemporaryDirectory() as td:
-        st = {n: render(n, Path(td)) for n in STEMS}
+        st.update({n: render(n, Path(td)) for n in STEMS if n not in st})
+    st = {n: st[n] for n in STEMS}
     kit, kicks = drums()
     st.update(kit)
     st["chimes"], st["bubbles"], st["drops"], st["air"], st["fx"] = chimes(), bubbles(), drops(), air(), whooshes()
@@ -813,6 +863,8 @@ def main() -> int:
         measured[n] = round(loud(x), 2)
         sf.write(OUT / "stems" / f"{n}.wav", x, SR, subtype="PCM_24")
         h, e = SENDS.get(n, (0, 0))
+        if n in by_lmms:            # LMMS plays dry; fluidsynth's own reverb was part of the GS sound
+            h += LMMS_HALL
         hall_in += x * h
         echo_in += x * e
         groups[GROUP.get(n, "music")] += x
@@ -880,7 +932,7 @@ def main() -> int:
     print(f"{sum(checks.values())}/{len(checks)} checks, {lufs:.2f} LUFS, TP {tp:.2f} dBTP, "
           f"{int(dur // 60)}:{dur % 60:05.2f}")
     info = {"title": TITLE, "artist": ARTIST, "bpm": BPM, "key": "E major -> F major (bar 72)", "bars": BARS,
-            "sections": SECTIONS, "levels_lufs": measured, "sections_lufs": secs,
+            "sections": SECTIONS, "lmms": {n: LMMS_VOICES[n] for n in by_lmms}, "levels_lufs": measured, "sections_lufs": secs,
             "checks": {"lufs": round(lufs, 2), "true_peak_db": round(tp, 2), "length_s": dur, "pass": checks},
             "exports": [str(base.with_suffix(e).relative_to(ROOT)) for e in (".wav", ".mp3")]}
     (OUT / "render_info.json").write_text(json.dumps(info, indent=1, default=float))

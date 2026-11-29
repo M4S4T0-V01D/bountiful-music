@@ -330,9 +330,11 @@ def genre_for(pl: dict, p: dict) -> dict:
 
 def song(bounty, key=None, bpm=None, length="normal", reharm=0.25, brief="", title=None, out: Path | None = None,
          operator: dict | None = None, log=print, style="auto", seconds=None, form=None, motif=None,
-         motif_midi: Path | None = None, salt=0, novelty_max=0.85) -> Path:
+         motif_midi: Path | None = None, salt=0, novelty_max=0.85, sounds: dict | None = None) -> Path:
     """Plan, perform and write a song folder. With a style (not "legacy") the hook is checked against every song
-    under tracks/ and rewritten with a new salt (up to 5 times) while its longest shared run is over novelty_max."""
+    under tracks/ and rewritten with a new salt (up to 5 times) while its longest shared run is over novelty_max.
+    sounds {part: LMMS sound}: those parts played by LMMS presets (lmms_sounds.get: an id or a few words); their
+    engine sound stays as the fallback."""
     import motif as MO
     if motif_midi:
         motif = MO.from_midi_clip(Path(motif_midi))
@@ -363,6 +365,10 @@ def song(bounty, key=None, bpm=None, length="normal", reharm=0.25, brief="", tit
     sys.path.insert(0, str(B.ENGINE / "studio"))
     from midi_studio import to_toml
     (out / "instruments.toml").write_text(to_toml(B.instrument_map(g, title, name, EL.bounty_int(bounty) % 100000)))
+    if sounds:
+        import lmms_sounds as LS
+        log("LMMS sounds:")
+        LS.set_parts(out, sounds, tuned=LS.available(), log=log)
     (out / "electronium.toml").write_text(EL.dump({k: v for k, v in p.items() if not k.startswith("_")}))
     bars = sum(s["bars"] for s in pl["sections"])
     secs = bars * 4 * 60 / pl["bpm"]
@@ -440,11 +446,14 @@ def main():
     ap.add_argument("--motif", help='a theme to build on, e.g. "E5:2 G#5:2 B5:4 r:2" (note:sixteenths, r = rest)')
     ap.add_argument("--motif-midi", type=Path, help="a MIDI clip whose first two bars are the theme")
     ap.add_argument("--salt", type=int, default=0, help="another take of the same Bounty")
+    ap.add_argument("--lmms", action="append", default=[], metavar="PART=SOUND",
+                    help='play a part with an LMMS sound, e.g. --lmms lead="soft flute" (lmms_sounds.py find lists them)')
     ap.add_argument("--render", action="store_true")
     ap.add_argument("--check", action="store_true", help="after --render: loudness, true peak and dynamics checks")
     a = ap.parse_args()
     out = song(a.bounty, a.key, a.bpm, a.length, a.reharm, a.brief, a.title, a.out, style=a.style, seconds=a.seconds,
-               form=a.form, motif=a.motif, motif_midi=a.motif_midi, salt=a.salt)
+               form=a.form, motif=a.motif, motif_midi=a.motif_midi, salt=a.salt,
+               sounds=dict(x.split("=", 1) for x in a.lmms))
     if a.render:
         B.render(out)
         if a.check:

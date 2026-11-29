@@ -36,15 +36,17 @@ On both, ⬆ Update downloads the new installer into Downloads and opens it. You
 | **Batch of ideas** | Runs N Bounties at once, ranked by the critic plus your taste, each with an audition of its best idea. The best few are written as whole songs. You can rate them, open them, or take one to Song or Live. |
 | **Game music** | Turns part of the open song into a seamless game loop with four intensity states (calm, explore, tense, combat), separate layers, stingers in the song's key, and players for Godot and Unity. **Try it like a game** plays the loop and switches states the way a game would. See [docs/game-music.md](docs/game-music.md). |
 | **Ideas and history** | Ratings, the family tree of songs, the producer's changes, and new takes on bars you like. See [docs/ecosystem.md](docs/ecosystem.md). |
+| **LMMS sounds** | Shown when LMMS is installed. Its ~1,190 presets and synths (ZynAddSubFX banks, TripleOscillator, Mallets STK, Calf organs and more): search them, hear each one, and give one to a part of the open song. The part keeps its mix, its octave is checked against the sound, and its old sound stays as a fallback. **Back to its engine sound** undoes it. |
 
 Command line equivalents: `bountiful/electronium_song.py`, `bountiful/live.py`, `bountiful/batch.py`, `bountiful/operator_.py`, `bountiful/taste.py`, `bountiful/gamemusic.py`, `bountiful/updater.py`.
 
-For example, `electronium_song.py --bounty 7 --style lofi --seconds 45 --render --check` makes a 45 s lofi cue to the second. `--form loop` makes a game loop, and `--motif "A4:2 C5:2 E5:4"` or `--motif-midi clip.mid` builds a theme from your idea. With `--brief "a character theme: shy, curious, rainy"`, the brief picks the style. `--style legacy` is the original planner.
+For example, `electronium_song.py --bounty 7 --style lofi --seconds 45 --render --check` makes a 45 s lofi cue to the second. `--form loop` makes a game loop, and `--motif "A4:2 C5:2 E5:4"` or `--motif-midi clip.mid` builds a theme from your idea. With `--brief "a character theme: shy, curious, rainy"`, the brief picks the style. `--style legacy` is the original planner. `--lmms lead="soft flute"` (repeatable) plays a part with an LMMS sound. `lmms_sounds.py find marimba` and `lmms_sounds.py use tracks/<song> <part> <sound>` (or `restore`) do the same for a song that's already written.
 
 Tests:
 - `$ENGINE_PY tests/test_electronium.py`: the music
 - `$ENGINE_PY tests/test_gamemusic.py`: game loops, layers, states and stingers
 - `$ENGINE_PY tests/test_variety.py`: styles, forms, hooks that return, exact lengths, the novelty guard
+- `$ENGINE_PY tests/test_lmms_sounds.py`: the LMMS catalog, giving a part a sound and taking it back, the octave check
 - `~/.local/lib/bountiful/venv/bin/python tests/test_app.py`: the updater, audio, the MIDI round trip, and a headless run of the window
 
 The older Tk app (`./bountiful-music`) still works.
@@ -154,8 +156,10 @@ Tests: `$PY tests/test_electronium.py` (Electronium, credits, friends), `$PY tes
   - `app.py`: the GUI
   - `synthesis/`: the Synthesis Lab: engines, routing, modulation, projects, demos ([docs/synthesis-lab.md](docs/synthesis-lab.md))
   - the ecosystem: `features.py`, `laws.py`, `evaluators.py`, `evolve.py`, `discover.py`, `lineage.py`, `network.py`, `intent.py`, `studio.py`, `timbre.py`, `observatory.py` ([docs/ecosystem.md](docs/ecosystem.md))
+  - `lmms_sounds.py`: the LMMS sounds on this computer: catalog, previews, the octave check, giving them to a song's parts
+  - `skyport.py`: Skyport '97 (`--lmms` plays it with LMMS sounds)
   - `gamemusic.py`: game-music export: loops, intensity states, layers, stingers, Godot/Unity players ([docs/game-music.md](docs/game-music.md))
-  - `daw/`: the PySide6 app (`daw/start.py`: the Start page, `daw/gamemusic.py`: the Game music tab, `daw/lab.py`: the Sound lab tab, `daw/observatory.py`: the Ideas and history tab)
+  - `daw/`: the PySide6 app (`daw/start.py`: the Start page, `daw/gamemusic.py`: the Game music tab, `daw/lab.py`: the Sound lab tab, `daw/observatory.py`: the Ideas and history tab, `daw/sounds.py`: the LMMS sounds tab)
 - `genres/`: presets and drum kits
 - `songs/`: composed skeletons. `tracks/`: produced tracks. `synthesis/demos/`: the Lab's demos.
 - `tools/`: the first-generation scripts (am2mid, analyze, tells, arrange) that made Downtown Protocol and Kosmodrom
