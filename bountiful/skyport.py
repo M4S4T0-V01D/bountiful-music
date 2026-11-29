@@ -1,4 +1,5 @@
-"""Skyport '97 - M4S4T0. A single for Ao Hatsuyuki '97, pilot of the Aqua Runner AR-97 (vroid-project).
+"""Skyport '97 - M4S4T0. A single for Ao Hatsuyuki '97, pilot of the Aqua Runner AR-97 (vroid-project), and the
+seeded song maker built on it.
 
 Frutiger Aero: sunlit, glossy, wet. Bubbly house-pop at 120 bpm in E major, the kind of thing a 2000s console
 menu or a glass-and-sky screensaver would play: marimba riffs, a DX electric piano pumping on the off-beats,
@@ -23,12 +24,25 @@ With --lmms the same song is played by LMMS instead of the soundfont (LMMS_VOICE
 and vibraphone, ZynAddSubFX steel drums, bells, choir, strings, pad and bass, a TripleOscillator square lead), in
 one headless LMMS run; a stem LMMS can't play falls back to fluidsynth.
 
-Run: .venv/bin/python bountiful/skyport.py [--lmms]
-Out: tracks/skyport-97/ (or tracks/skyport-97-lmms/): {skyport.mid, stems/, exports/, render_info.json}
+--seed N writes a new song with the same band, arrangement, mix and length (about 2:50), and everything that
+makes it a song of its own drawn from the seed: the key and tempo, the swing, the form (a 4 or 8 bar pre, an 8 or
+16 bar second verse), the chords (intro, verse, pre, chorus and float progressions, each chord with its own
+colour), the hook, the chorus tune, the steel pan line and the float melody (Skyport's rhythm cells, every long
+note on a chord tone), the marimba riff, bass line, EP comp and kalimba arpeggio, the kit, the sounds (EP, glock,
+choir, strings, pad, lead; the tune on flute or alto sax), and a key lift of one or two semitones.
+Without --seed it is Skyport '97, note for note.
+
+Run: .venv/bin/python bountiful/skyport.py [--lmms] [--seed N [--title "Name"]] [--dry]
+Out: tracks/skyport-97/ (or tracks/skyport-97-lmms/); a seeded song in tracks/<title>/ (or tracks/<title>-lmms/):
+     {<name>.mid, stems/, exports/, render_info.json, plan.md for a seeded song}
+     --dry renders nothing: it prints the plan, the chord check and the MIDI's md5 as JSON
 """
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
+import re
 import struct
 import subprocess
 import sys
@@ -43,12 +57,38 @@ from scipy import ndimage, signal
 import iowa_lead
 import paths
 
+ap = argparse.ArgumentParser(description="Skyport '97, or a new song from a seed")
+ap.add_argument("--lmms", action="store_true", help="play the song with LMMS sounds")
+ap.add_argument("--seed", type=int, help="write a new song from this seed")
+ap.add_argument("--title", help="the seeded song's title (default: one made from the seed)")
+ap.add_argument("--dry", action="store_true", help="print the plan as JSON, render nothing")
+ARGS = ap.parse_args()
+if ARGS.title and ARGS.seed is None:
+    ap.error("--title needs --seed")
+SEED = ARGS.seed
+gen = np.random.default_rng([SEED, 1997]) if SEED is not None else None
+
+
+def pick(xs):
+    return xs[int(gen.integers(len(xs)))]
+
+
 ROOT = Path(__file__).resolve().parent.parent
 SF2 = paths.SAMPLES / "sf2" / "GeneralUser-GS.sf2"
 KIT = paths.SAMPLES / "drummachines"
-LMMS = "--lmms" in sys.argv[1:]
-OUT = ROOT / "tracks" / ("skyport-97-lmms" if LMMS else "skyport-97")
-TITLE, ARTIST = "Skyport '97", "M4S4T0"
+LMMS = ARGS.lmms
+ARTIST = "M4S4T0"
+if SEED is None:
+    TITLE, SLUG, MIDNAME = "Skyport '97", "skyport-97", "skyport.mid"
+else:
+    TITLE = " ".join([pick(["Clearwater", "Glass", "Aqua", "Cloud", "Bubble", "Sunlit", "Crystal", "Lagoon",
+                            "Horizon", "Breeze", "Skylight", "Coral"]),
+                      pick(["Login", "Lobby", "Terminal", "Harbor", "Garden", "Drive", "Screen", "Atrium",
+                            "Station", "Concourse", "Desktop", "Shuttle"])])
+    TITLE = ARGS.title or TITLE                # drawn either way, so a title doesn't change the song
+    SLUG = re.sub(r"[^a-z0-9]+", "-", TITLE.lower()).strip("-")
+    MIDNAME = f"{SLUG}.mid"
+OUT = ROOT / "tracks" / (SLUG + ("-lmms" if LMMS else ""))
 LMMS_VOICES = {  # --lmms: the sound each stem gets (lmms_sounds ids); the flute stays on the Iowa samples
     "ep": "zynaddsubfx-rhodes-dx-rhodes-2", "marimba": "mallets-stk-physical-models-marimba",
     "glock": "zynaddsubfx-laba170bank-pianobell","vibes": "mallets-stk-physical-models-vibraphone",
@@ -62,18 +102,34 @@ LMMS_LOWPASS = {"marimba": 4500}   # the STK marimba rings at ~8.8 kHz on every 
 # (the STK bars - uniform/tuned bar, glass - don't fit the glock's register: their pitch doesn't read as the notes)
 
 SR = 44100
-BPM = 120
 PPQ = 480
-SPB = 60.0 / BPM
-BARS = 86
-LENGTH_S = BARS * 4 * SPB                      # 172.0
-N = int(round(LENGTH_S * SR))
-SW = 0.03                                      # beats the odd 16ths sit late
 TARGET_LUFS = -11.0
-rng = np.random.default_rng(97)
+rng = np.random.default_rng(97 if SEED is None else SEED)    # the playing: timing and velocity
 
-SECTIONS = [("intro", 1, 8), ("verse", 9, 24), ("pre", 25, 32), ("chorus", 33, 48), ("float", 49, 56),
-            ("verse2", 57, 64), ("chorus2", 65, 80), ("outro", 81, 86)]
+# the song's shape: section lengths in bars, the key (semitones from E), the lift into the last chorus
+if SEED is None:
+    PRE_LEN, V2_LEN, KEY, LIFT, SW = 8, 8, 0, 1, 0.03
+else:
+    PRE_LEN, V2_LEN = pick([(8, 8), (8, 8), (4, 8), (4, 16), (8, 16)])
+    LIFT = pick([1, 1, 2])
+    KEY = pick([-4, -3, -2, -1, 1, 2, 3, 4, 5])
+    SW = pick([0.0, 0.02, 0.03, 0.045])
+LENS = [("intro", 8), ("verse", 16), ("pre", PRE_LEN), ("chorus", 16), ("float", 8), ("verse2", V2_LEN),
+        ("chorus2", 16), ("outro", 6)]
+BARS = sum(n for _s, n in LENS)
+BPM = 120 if SEED is None else int(np.clip(round(BARS * 240 / (172 + gen.uniform(-4, 4))), 112, 128))
+SPB = 60.0 / BPM
+LENGTH_S = BARS * 4 * SPB                      # 172.0 for Skyport
+N = int(round(LENGTH_S * SR))
+# SW: beats the odd 16ths sit late
+
+SECTIONS, _a = [], 1
+for _s, _n in LENS:
+    SECTIONS.append((_s, _a, _a + _n - 1))
+    _a += _n
+VS, PS, CS1, FS, V2S, CS2, OS = (a for _s, a, _b in SECTIONS[1:])   # the section starts (Skyport: 9 25 33 49 57 65 81)
+END = OS + 4                                   # the last chord (85)
+LIFT_BAR = CS2 + 7                             # the key lift (72)
 
 
 def section(bar: int) -> str:
@@ -81,8 +137,8 @@ def section(bar: int) -> str:
 
 
 def shift(bar: int) -> int:
-    """the key: E major, F major from bar 72 (the truck-driver lift into the last chorus)"""
-    return 1 if bar >= 72 else 0
+    """the key: E major (moved by KEY), up LIFT semitones from the last chorus's I7 (the truck-driver lift)"""
+    return KEY + (LIFT if bar >= LIFT_BAR else 0)
 
 
 def B(bar: int, pos: float = 0.0) -> float:
@@ -95,6 +151,7 @@ def sec_t(bar: float) -> float:
 
 
 # ------------------------------------------------------------------ harmony
+# everything is written in E major and moved to the song's key by shift()
 # name: (root pc, chord tone pcs, mid voicing)
 CH = {
     "Emaj9":  (4, {4, 8, 11, 3, 6}, (56, 59, 63, 66)),
@@ -111,11 +168,64 @@ CH = {
     "E7":     (4, {4, 8, 11, 2}, (56, 59, 62, 64)),
     "E6/9":   (4, {4, 8, 1, 6}, (56, 61, 64, 66)),
 }
+
+
+def auto_voicing(root: int, pcs: set[int]) -> tuple[int, ...]:
+    """four notes between G3 and F#4: the root goes first, then the fifth, when there are more than four tones"""
+    keep = set(pcs)
+    for drop in (root, (root + 7) % 12):
+        if len(keep) > 4 and drop in keep:
+            keep.discard(drop)
+    return tuple(sorted(55 + (pc - 55) % 12 for pc in keep))
+
+
+for _name, (_r, _pcs) in {  # the colours the seeded songs add
+        "Emaj7": (4, {4, 8, 11, 3}), "Eadd9": (4, {4, 8, 11, 6}), "E9": (4, {4, 8, 11, 2, 6}),
+        "F#m7": (6, {6, 9, 1, 4}), "F#m11": (6, {6, 9, 1, 4, 11}), "A6/9": (9, {9, 1, 4, 6, 11}),
+        "Badd9": (11, {11, 3, 6, 1}), "C#m11": (1, {1, 4, 8, 11, 6})}.items():
+    CH[_name] = (_r, _pcs, auto_voicing(_r, _pcs))
 E_MAJOR = {4, 6, 8, 9, 11, 1, 3}
-VERSE = ["Emaj9", "G#m7", "C#m9", "B6/9", "Amaj9", "G#m7", "F#m9", "B7sus4"]     # the Aqua Runner changes
-PRE = ["Amaj9", "B6/9", "G#m7", "C#m9", "F#m9", "G#m7", "Amaj9", "B7sus4"]
-CHORUS = ["Amaj7", "B6", "G#m7", "C#m7", "F#m9", "B7sus4", "Emaj9", "E7",
-          "Amaj7", "B6", "G#m7", "C#m7", "F#m9", "B7sus4", "E6/9", "B7sus4"]
+COLOURS = {"I": ["Emaj9", "Emaj7", "E6/9", "Eadd9"], "ii": ["F#m9", "F#m7", "F#m11"], "iii": ["G#m7"],
+           "IV": ["Amaj9", "Amaj7", "A6/9"], "V": ["B6/9", "B6", "Badd9"], "vi": ["C#m9", "C#m7", "C#m11"],
+           "I7": ["E7", "E9"], "Vsus": ["B7sus4"]}
+# progressions by degree; every section ends on V7sus4, the chorus turns on I - I7 (the lift happens there)
+VERSES = [["I", "iii", "vi", "V", "IV", "iii", "ii", "Vsus"], ["I", "V", "vi", "iii", "IV", "I", "ii", "Vsus"],
+          ["I", "vi", "IV", "V", "I", "vi", "ii", "Vsus"], ["IV", "V", "iii", "vi", "ii", "V", "I", "Vsus"],
+          ["I", "ii", "iii", "IV", "vi", "V", "ii", "Vsus"], ["vi", "IV", "I", "V", "vi", "IV", "ii", "Vsus"]]
+PRES = {8: [["IV", "V", "iii", "vi", "ii", "iii", "IV", "Vsus"], ["ii", "iii", "IV", "V", "vi", "V", "IV", "Vsus"],
+            ["vi", "V", "IV", "iii", "ii", "I", "IV", "Vsus"]],
+        4: [["IV", "V", "vi", "Vsus"], ["ii", "iii", "IV", "Vsus"], ["IV", "iii", "ii", "Vsus"]]}
+CHORUS_HEADS = [["IV", "V", "iii", "vi", "ii"], ["IV", "I", "V", "vi", "ii"], ["vi", "IV", "I", "V", "ii"],
+                ["ii", "iii", "IV", "V", "vi"], ["IV", "V", "vi", "iii", "ii"], ["vi", "V", "IV", "iii", "ii"]]
+INTROS = [["I", "IV", "ii", "Vsus"], ["I", "vi", "IV", "Vsus"], ["IV", "I", "ii", "Vsus"], ["I", "iii", "IV", "Vsus"]]
+FLOATS = [["I", "vi", "IV", "V"], ["IV", "I", "ii", "V"], ["vi", "IV", "I", "V"], ["I", "iii", "IV", "V"]]
+
+
+def colour() -> dict[str, str]:
+    return {d: pick(c) for d, c in COLOURS.items()}
+
+
+if SEED is None:
+    INTRO = ["Emaj9", "Amaj9", "F#m9", "B7sus4"]
+    VERSE = ["Emaj9", "G#m7", "C#m9", "B6/9", "Amaj9", "G#m7", "F#m9", "B7sus4"]     # the Aqua Runner changes
+    PRE = ["Amaj9", "B6/9", "G#m7", "C#m9", "F#m9", "G#m7", "Amaj9", "B7sus4"]
+    CHORUS = ["Amaj7", "B6", "G#m7", "C#m7", "F#m9", "B7sus4", "Emaj9", "E7",
+              "Amaj7", "B6", "G#m7", "C#m7", "F#m9", "B7sus4", "E6/9", "B7sus4"]
+    FLOAT = [(0, "Emaj9"), (2, "C#m9"), (4, "Amaj9"), (6, "B6/9"), (7, "B7sus4")]
+    VERSE2 = [(0, "Emaj9"), (2, "G#m7"), (4, "C#m9"), (6, "B6/9"), (7, "B7sus4")]
+    OUTRO = [(0, "Amaj9"), (1, "B6/9"), (2, "G#m7"), (3, "C#m9"), (4, "Emaj9")]
+else:
+    INTRO = [colour()[d] for d in pick(INTROS)]
+    VERSE = [colour()[d] for d in pick(VERSES)]
+    PRE = [colour()[d] for d in pick(PRES[PRE_LEN])]
+    _c, _head = colour(), pick(CHORUS_HEADS)
+    _i2 = pick([n for n in COLOURS["I"] if n != _c["I"]])
+    CHORUS = [_c[d] for d in _head] + ["B7sus4", _c["I"], _c["I7"]] + [_c[d] for d in _head] + ["B7sus4", _i2, "B7sus4"]
+    _f = colour()
+    FLOAT = [(2 * i, _f[d]) for i, d in enumerate(pick(FLOATS))] + [(7, "B7sus4")]
+    VERSE2 = [(2 * i, c) for i, c in enumerate(VERSE[:4])] + [(7, "B7sus4")] if V2_LEN == 8 else \
+             [(2 * i, c) for i, c in enumerate(VERSE)]
+    OUTRO = [(i, c) for i, c in enumerate(CHORUS[:4])] + [(4, pick(COLOURS["I"]))]
 
 CHORDS: list[tuple[float, str]] = []
 
@@ -124,21 +234,20 @@ def put(bar: int, name: str, beat: float = 0.0) -> None:
     CHORDS.append((B(bar, beat), name))
 
 
-for i, c in enumerate(["Emaj9", "Amaj9", "F#m9", "B7sus4"]):
+for i, c in enumerate(INTRO):
     put(1 + 2 * i, c)
 for i, c in enumerate(VERSE):
-    put(9 + 2 * i, c)
+    put(VS + 2 * i, c)
 for i, c in enumerate(PRE):
-    put(25 + i, c)
-put(32, "B7", 2)
-for start in (33, 65):
+    put(PS + i, c)
+put(CS1 - 1, "B7", 2)
+for start in (CS1, CS2):
     for i, c in enumerate(CHORUS):
         put(start + i, c)
     put(start + 5, "B7", 2)
-for bar, c in [(49, "Emaj9"), (51, "C#m9"), (53, "Amaj9"), (55, "B6/9"), (56, "B7sus4"),
-               (57, "Emaj9"), (59, "G#m7"), (61, "C#m9"), (63, "B6/9"), (64, "B7sus4"),
-               (81, "Amaj9"), (82, "B6/9"), (83, "G#m7"), (84, "C#m9"), (85, "Emaj9")]:
-    put(bar, c)
+for start, part in ((FS, FLOAT), (V2S, VERSE2), (OS, OUTRO)):
+    for off, c in part:
+        put(start + off, c)
 CHORDS.sort()
 CH_START = np.array([b for b, _ in CHORDS])
 
@@ -166,6 +275,22 @@ def bass_root(beat: float) -> int:
     return 36 + (CH[name][0] + k - 36) % 12
 
 
+KEYS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+FLATS = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
+SHARPS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+def key_name(k: int) -> str:
+    return KEYS[(4 + k) % 12] + " major"
+
+
+def real_name(name: str, k: int) -> str:
+    """a chord's name in the song's key (CH names are in E)"""
+    root = name[:2] if name[1:2] == "#" else name[:1]
+    flat = KEYS[(4 + k) % 12] in ("F", "Bb", "Eb", "Ab", "Db")
+    return (FLATS if flat else SHARPS)[(CH[name][0] + k) % 12] + name[len(root):]
+
+
 # ------------------------------------------------------------------ notes
 STEMS = {  # name: (program, channel, reverb send)
     "ep":      (5, 0, 40),      # DX tine electric piano
@@ -181,6 +306,28 @@ STEMS = {  # name: (program, channel, reverb send)
     "lead":    (80, 11, 50),
     "flute":   (73, 12, 60),
 }
+LEAD_INST, LEAD_UP = "flute", 0                 # the Iowa instrument that plays the flute stem, and its octave
+KIT_FILES = {"kick": "tr909/tr909_kick.wav", "clap": "tr808/handclap.wav", "snare": "tr909/snare.wav",
+             "hat": "tr909/hat-c.wav", "open": "tr909/hat-o.wav", "shaker": "latin/shaker_1.wav",
+             "bongo_h": "latin/bongo_h.wav", "bongo_l": "latin/bongo_l.wav", "rim": "tr808/rimshot.wav",
+             "tamb": "latin/tamb_shk.wav", "clave": "tr808/clave.wav", "tri": "latin/triangle.wav"}
+if SEED is not None:
+    for _stem, _progs in {"ep": [5, 4], "glock": [9, 10, 8], "choir": [52, 53, 54], "strings": [50, 49],
+                          "pad": [89, 88, 94], "bass": [38, 39], "lead": [80, 82]}.items():
+        STEMS[_stem] = (pick(_progs),) + STEMS[_stem][1:]
+    if gen.random() < 0.4:                      # alto sax an octave down (its samples stop at G#5)
+        LEAD_INST, LEAD_UP = "alto", -12
+        STEMS["flute"] = (65,) + STEMS["flute"][1:]
+    for _stem, _ids in {"glock": ["zynaddsubfx-laba170bank-pianobell", "zynaddsubfx-the-mysterious-bank-2-musicbox"],
+                        "choir": ["zynaddsubfx-choirandvoice-ahh-choir-1", "zynaddsubfx-choirandvoice-voice-ooh"],
+                        "strings": ["zynaddsubfx-collection-slow-strings", "zynaddsubfx-collection-full-strings"]}.items():
+        LMMS_VOICES[_stem] = pick(_ids)
+    KIT_FILES.update(kick=pick(["tr909/tr909_kick.wav", "tr909/kick_2.wav"]),
+                     clap=pick(["tr808/handclap.wav", "tr909/clap.wav", "r_n_b/popclap.wav"]),
+                     hat=pick(["tr909/hat-c.wav", "tr808/hat_c.wav"]),
+                     shaker=pick(["latin/shaker_1.wav", "latin/shaker_2.wav", "latin/maracas.wav"]),
+                     bongo_h=pick(["latin/bongo_h.wav", "cr8000/conga_m.wav"]),
+                     bongo_l=pick(["latin/bongo_l.wav", "cr8000/conga_l.wav"]))
 NOTES: dict[str, list[tuple[float, float, int, int]]] = {k: [] for k in STEMS}
 CTRL: dict[str, list[tuple[float, bytes]]] = {k: [] for k in STEMS}
 MELODY: list[tuple[float, float, int]] = []    # (beat, dur, midi) of every lead line, for the fit check
@@ -202,6 +349,8 @@ def cc(stem: str, beat: float, num: int, val: int) -> None:
 
 def line(stem: str, bar: int, phrase, vel: int, up: int = 0, lead: bool = False) -> None:
     """phrase = [(bar offset, beat, dur, midi in E)], transposed with the key of the bar it starts in"""
+    if stem == "flute":
+        up += LEAD_UP
     for off, pos, dur, m in phrase:
         bb = bar + off
         p = m + shift(bb) + up
@@ -248,38 +397,186 @@ STEEL_MEL = bars_of([  # verse 2, over Emaj9 | G#m7 | C#m9 | B6/9 B7sus4
     [(0, 3, 81), (3, .5, 83), (3.5, .5, 85)],
 ])
 VIBES_ANS = [(1, 0, .5, 0), (1, .5, .5, 1), (1, 1, 1.5, 2)]                      # three rising chord tones
+VIBES_LINE = [(0, 0, .5, 76), (0, .5, .5, 78), (0, 1, 1, 81), (0, 2.5, .5, 83), (0, 3, 1, 85),
+              (1, 0, 2, 88), (1, 2.5, .5, 83), (1, 3, 1, 85)]                    # into the pre
+FLOAT_MEL = [(0, 0, 7, 88), (2, 0, 7, 87), (4, 0, 7, 85), (6, 0, 3.5, 83), (7, 0, 2, 81), (7, 2, 1, 83),
+             (7, 3, 1, 85)]
+OUTRO_END = 88                                  # the outro's last flute note, on the tonic chord
+SKYPORT_TUNE = ([m for *_x, m in HOOK_P], [m for *_x, m in CHORUS_MEL])
+# the patterns: marimba riff (chord-tone index, beat), bass (beat, length, interval), EP comp (beat, length, vel),
+# kalimba arpeggio (chord-tone index per 8th)
+MARIMBA = ([0, 2, 1, 3, 2, 4, 3, 1], [0, .75, 1.5, 2, 2.75, 3.25, 3.5, 3.75])
+BASS_VER = [(0, .75, 0), (.75, .25, 12), (1.5, .5, 0), (2, .5, 12), (2.75, .5, 0), (3.5, .5, 7)]
+BASS_CHO = [(0, .5, 0), (.5, .25, 12), (1, .5, 0), (1.5, .5, 12), (2, .5, 0), (2.5, .25, 12),
+            (3, .5, 0), (3.5, .5, 12)]
+EP_COMP = [(0, .75, 78), (1.5, .25, 62), (2.75, .5, 70), (3.5, .25, 58)]
+KALIMBA = [0, 2, 4, 3, 1, 3, 5, 2]
+
+# ------------------------------------------------------------------ the seeded tunes
+CELLS = [  # one bar of rhythm, (beat, length): Skyport's own, and a few more like them
+    [(0, 1.5), (1.5, .5), (2, 1), (3, 1)], [(0, 1.5), (1.5, .5), (2, 2)], [(0, 1), (1, .5), (1.5, 1), (2.5, .5), (3, 1)],
+    [(0, 1.5), (1.5, .5), (2, 1), (3, .5), (3.5, .5)], [(0, 2), (2, .5), (2.5, .5), (3, 1)],
+    [(0, 1), (1, 1), (2, 1), (3, 1)], [(0, .75), (.75, .75), (1.5, .5), (2, 2)],
+    [(0, .5), (.5, .5), (1, .5), (1.5, .5), (2, 1.5), (3.5, .5)], [(.5, .5), (1, 1), (2, .5), (2.5, 1.5)],
+    [(0, .75), (.75, .75), (1.5, 1), (2.5, .5), (3, 1)], [(0, .5), (.5, 1), (1.5, .5), (2, 1), (3, 1)],
+]
+LONG_CELLS = [[(0, 3), (3, .5), (3.5, .5)], [(0, 2), (2, 2)], [(0, 2.5), (2.5, .5), (3, 1)], [(0, 1.5), (1.5, .5), (2, 2)]]
+
+
+def nearest(cands: list[int], x: float, avoid: int | None = None) -> int:
+    pool = [c for c in cands if c != avoid] or cands
+    return min(pool, key=lambda c: (abs(c - x), c))
+
+
+R = -KEY                                       # the tunes sit where Skyport's do, whatever the key
+
+
+def compose(bar0: int, cells, lo: int, hi: int, arc, prev: int | None = None):
+    """a tune over bars bar0.. (in E): a rhythm cell a bar; downbeats, half bars and notes of a beat or more land on
+    chord tones (moving by a skip more often than a step, seldom repeating), the rest walk the scale toward the
+    next one; arc(t) is where the line wants to be t bars in"""
+    lo, hi = lo + R, hi + R
+    out = []
+    sc = [m for m in range(lo, hi + 1) if m % 12 in E_MAJOR]
+    for i, cell in enumerate(cells):
+        for pos, dur in cell:
+            name = chord_at(B(bar0 + i, pos))[0]
+            ct = [m for m in range(lo, hi + 1) if m % 12 in CH[name][1]]
+            want = arc(i + pos / 4) + R
+            if prev is None:
+                p = nearest(ct, want)
+            elif dur >= 1 or pos in (0, 2):
+                close = [c for c in ct if 0 < abs(c - prev) <= 7] or ct
+                w = np.array([np.exp(-abs(c - want) / 2.5) * (1.6 if 3 <= abs(c - prev) <= 5 else 1) for c in close])
+                p = close[int(gen.choice(len(close), p=w / w.sum()))]
+                if prev in ct and gen.random() < 0.08:
+                    p = prev
+            else:
+                j = sc.index(nearest(sc, prev))
+                d = 1 if want > prev + 1 else -1 if want < prev - 1 else int(gen.choice([-1, 1]))
+                if gen.random() < 0.15:
+                    d = -d
+                p = sc[int(np.clip(j + d * (2 if gen.random() < 0.25 else 1), 0, len(sc) - 1))]
+            out.append((i, pos, dur, p))
+            prev = p
+    return out
+
+
+def sequence(notes, bar0: int, bars: int, steps: int, lo: int, hi: int):
+    """notes moved `bars` later and `steps` scale steps, the long and strong ones snapped back onto their chords"""
+    lo, hi = lo + R, hi + R
+    sc = [m for m in range(lo - 12, hi + 13) if m % 12 in E_MAJOR]
+    out = []
+    for off, pos, dur, m in notes:
+        p = sc[int(np.clip(sc.index(nearest(sc, m)) + steps, 0, len(sc) - 1))]
+        if dur >= 1 or pos in (0, 2):
+            name = chord_at(B(bar0 + off + bars, pos))[0]
+            p = nearest([c for c in range(lo, hi + 1) if c % 12 in CH[name][1]], p)
+        out.append((off + bars, pos, dur, int(np.clip(p, lo, hi))))
+    return out
+
+
+def arc_of(lo: float, hi: float, bars: float, shape: str):
+    """a contour over `bars`: rise, fall, an arch, or two arches (the second higher)"""
+    pts = {"rise": [lo, (lo + hi) / 2, hi], "fall": [hi, (lo + hi) / 2, lo], "arch": [lo + 2, hi, lo],
+           "twice": [lo + 2, hi - 2, lo, hi, lo + 1]}[shape]
+    pts = [x + gen.normal(0, 1) for x in pts]
+    return lambda t: float(np.interp(t, np.linspace(0, bars, len(pts)), pts))
+
+
+def tunes() -> None:
+    """the seed's hook, chorus, steel pan line, float melody and vibes run"""
+    global HOOK_P, CHORUS_MEL, STEEL_MEL, VIBES_ANS, VIBES_LINE, FLOAT_MEL, OUTRO_END
+    # hook: a two-bar phrase over the second half of the verse, sequenced twice, the last one held
+    a, b = pick(CELLS), pick(CELLS + LONG_CELLS)
+    ph1 = compose(VS + 8, [a, b], 76, 88, arc_of(79, 87, 2, pick(["rise", "arch", "fall"])))
+    ph2 = sequence(ph1, VS + 8, 2, pick([-2, -1, 1, 2]), 76, 88)
+    ph3 = sequence(ph1[:len([n for n in ph1 if n[0] == 0])], VS + 8, 4, pick([-1, 1, 0]), 76, 88)
+    last = ph3[-1][3]
+    end = nearest([m for m in range(76 + R, 89 + R) if m % 12 in CH[chord_at(B(VS + 13))[0]][1]], last + gen.normal(0, 2),
+                  avoid=last)
+    HOOK_P = ph1 + ph2 + ph3 + [(5, 0, 3.5, end)]
+    # chorus: eight bars (the bar-0 rhythm comes back in bar 2), its first five again, a cadence and a pickup
+    r = [pick(CELLS) for _ in range(8)]
+    if gen.random() < 0.7:
+        r[2] = r[0]
+    if gen.random() < 0.4:
+        r[4] = r[0]
+    r[6] = pick(LONG_CELLS)
+    first = compose(CS1, r, 76, 89, arc_of(78, 88, 8, pick(["twice", "arch"])))
+    head = [n for n in first if n[0] < 5]
+    cad = compose(CS1 + 13, [[(0, 2), (2, 2)], [(0, 4)]], 76, 89, lambda t: 86 - 3 * t / 2, prev=first[-1][3])
+    pickup = compose(CS1 + 15, [[(2, .5), (2.5, .5), (3, 1)]], 76, 89, lambda t: head[0][3] - R, prev=cad[-1][3])
+    CHORUS_MEL = first + [(o + 8, p, d, m) for o, p, d, m in head] + \
+                 [(o + 13, p, d, m) for o, p, d, m in cad] + [(o + 15, p, d, m) for o, p, d, m in pickup]
+    # verse 2: the steel pan's own tune
+    rs = [pick(CELLS) for _ in range(8)]
+    rs[4] = rs[0]
+    rs[7] = [(0, 3), (3, .5), (3.5, .5)]
+    STEEL_MEL = compose(V2S, rs, 75, 88, arc_of(77, 86, 8, pick(["twice", "arch", "fall"])))
+    # float: long notes stepping down the chords, then a turn up into verse 2
+    FLOAT_MEL, prev = [], None
+    for off, pos, dur in [(0, 0, 7), (2, 0, 7), (4, 0, 7), (6, 0, 3.5), (7, 0, 2), (7, 2, 1), (7, 3, 1)]:
+        ct = [m for m in range(76 + R, 90 + R) if m % 12 in CH[chord_at(B(FS + off, pos))[0]][1]]
+        if prev is None:
+            p = nearest(ct, pick([85, 87, 88]) + R)
+        elif (off, pos) == (7, 0) or off < 7:
+            p = max([c for c in ct if c < prev] or ct[:1])
+        else:
+            p = min([c for c in ct if c > prev] or ct[-1:])
+        FLOAT_MEL.append((off, pos, dur, p))
+        prev = p
+    VIBES_ANS = pick([VIBES_ANS, [(1, 0, .5, 2), (1, .5, .5, 1), (1, 1, 1.5, 0)],
+                      [(0, 3, .5, 0), (0, 3.5, .5, 1), (1, 0, 2, 2)]])
+    VIBES_LINE = compose(VS + 14, [[(0, .5), (.5, .5), (1, 1), (2.5, .5), (3, 1)], [(0, 2), (2.5, .5), (3, 1)]],
+                         74, 90, lambda t: 76 + 6 * t)
+    OUTRO_END = nearest([m for m in range(80 + R, 90 + R) if m % 12 in CH[OUTRO[-1][1]][1]], head[-1][3])
+
+
+if SEED is not None:
+    tunes()
+    MARIMBA = pick([MARIMBA, ([0, 1, 2, 1, 3, 2, 4, 2], [0, .5, .75, 1.5, 2, 2.5, 2.75, 3.5]),
+                    ([2, 0, 3, 1, 4, 2, 3, 0], [0, .75, 1.5, 2.25, 2.5, 3, 3.25, 3.75]),
+                    ([0, 2, 4, 2, 1, 3, 5, 3], [0, .25, .75, 1.5, 2, 2.75, 3, 3.5])])
+    BASS_VER = pick([BASS_VER, [(0, .5, 0), (.75, .25, 0), (1.5, .5, 12), (2, .75, 0), (2.75, .25, 7), (3, .5, 0),
+                                (3.5, .5, 12)],
+                     [(0, 1, 0), (1.5, .5, 7), (2, .5, 12), (2.5, .5, 0), (3.25, .25, 0), (3.5, .5, 12)]])
+    BASS_CHO = pick([BASS_CHO, [(0, .25, 0), (.5, .5, 0), (1.5, .5, 12), (2, .25, 0), (2.5, .5, 0), (3, .25, 7),
+                                (3.5, .5, 12)]])
+    EP_COMP = pick([EP_COMP, [(.5, .25, 72), (1.5, .25, 64), (2.5, .25, 72), (3.5, .25, 62)],
+                    [(0, .5, 76), (.75, .25, 60), (1.5, .5, 68), (2.5, .25, 62), (3, .5, 66)]])
+    KALIMBA = pick([KALIMBA, [0, 1, 2, 4, 3, 2, 5, 1], [4, 2, 0, 2, 3, 1, 5, 3]])
 
 
 def write_keys() -> None:
     for bar in range(1, BARS + 1):
         s = section(bar)
         b0 = B(bar)
-        if s in ("intro", "float") or bar >= 85:                   # held chords, soft
-            if bar % 2 == 1 or bar in (56, 85):
-                ln = 8 if bar not in (55, 56) and bar < 85 else 4 + 4 * (bar == 85)
+        if s in ("intro", "float") or bar >= END:                  # held chords, soft
+            if bar % 2 == 1 or bar in (FS + 7, END):
+                ln = 8 if bar not in (FS + 6, FS + 7) and bar < END else 4 + 4 * (bar == END)
                 for p in voicing(b0):
                     note("ep", b0, ln, p, 52)
             continue
-        if bar in (83, 84):
+        if bar in (OS + 2, OS + 3):
             pat = [(0, 1.5, 70), (2, 1.5, 60)]
         elif s == "pre":
-            pat = [(0, .5, 74), (1, .5, 58), (2, .5, 70), (3, .5, 58)] if bar < 31 else \
+            pat = [(0, .5, 74), (1, .5, 58), (2, .5, 70), (3, .5, 58)] if bar < CS1 - 2 else \
                   [(q / 2, .25, 56 + 3 * q) for q in range(8)]
         else:                                                      # the off-beat house comp
-            pat = [(0, .75, 78), (1.5, .25, 62), (2.75, .5, 70), (3.5, .25, 58)]
+            pat = EP_COMP
         for pos, ln, v in pat:
             for p in voicing(b0 + pos):
                 note("ep", b0 + pos, ln, p, v)
 
 
 def write_marimba() -> None:
-    idx = [0, 2, 1, 3, 2, 4, 3, 1]
-    pos = [0, .75, 1.5, 2, 2.75, 3.25, 3.5, 3.75]
+    idx, pos = MARIMBA
     for bar in range(1, BARS + 1):
         s = section(bar)
         if s not in ("verse", "pre", "chorus", "chorus2", "outro") and not (5 <= bar <= 8):
             continue
-        if bar >= 85:
+        if bar >= END:
             continue
         b0 = B(bar)
         if s in ("chorus", "chorus2"):
@@ -292,7 +589,7 @@ def write_marimba() -> None:
         if s == "pre":
             for q in range(8):
                 t = tones(b0 + q / 2, 72, 88)
-                note("marimba", b0 + q / 2, .5, t[(q + bar) % len(t)], 70 + 3 * (bar - 25))
+                note("marimba", b0 + q / 2, .5, t[(q + bar) % len(t)], 70 + 3 * (bar - PS) * 8 // PRE_LEN)
             continue
         t = tones(b0, 71, 88)
         vel = 58 if bar <= 8 else 76
@@ -303,24 +600,21 @@ def write_marimba() -> None:
 
 
 def write_bass() -> None:
-    ver = [(0, .75, 0), (.75, .25, 12), (1.5, .5, 0), (2, .5, 12), (2.75, .5, 0), (3.5, .5, 7)]
-    cho = [(0, .5, 0), (.5, .25, 12), (1, .5, 0), (1.5, .5, 12), (2, .5, 0), (2.5, .25, 12),
-           (3, .5, 0), (3.5, .5, 12)]
     for bar in range(1, BARS + 1):
         s = section(bar)
         b0 = B(bar)
-        if s == "intro" or bar >= 85 or (s == "float" and bar < 53):
-            if bar >= 85 and bar == 85:
+        if s == "intro" or bar >= END or (s == "float" and bar < FS + 4):
+            if bar == END:
                 note("bass", b0, 8, bass_root(b0), 80)
             continue
         if s == "float":
-            if bar in (53, 55):
+            if bar in (FS + 4, FS + 6):
                 note("bass", b0, 7.5, bass_root(b0), 76)
             continue
-        if s == "pre" and bar < 31:
+        if s == "pre" and bar < CS1 - 2:
             pat = [(0, 1.5, 0), (2, 1.5, 0), (3.5, .5, 12)]
         else:
-            pat = cho if s in ("chorus", "chorus2") or bar in (31, 32) else ver
+            pat = BASS_CHO if s in ("chorus", "chorus2") or bar in (CS1 - 2, CS1 - 1) else BASS_VER
         for pos, ln, iv in pat:
             r = bass_root(b0 + pos)
             note("bass", b0 + pos, ln, r + iv, 96 if pos == 0 else 82)
@@ -328,26 +622,26 @@ def write_bass() -> None:
 
 def write_leads() -> None:
     # verse: vibes answer the marimba, then the Aqua Runner hook on flute (doubled by glock an octave up)
-    for bar in (9, 11, 13, 15):
+    for bar in (VS, VS + 2, VS + 4, VS + 6):
         t = tones(B(bar + 1), 76, 92)
         line("vibes", bar, [(o, p, d, t[1 + i]) for o, p, d, i in VIBES_ANS], 70)
-    line("flute", 17, HOOK_P, 84, lead=True)
-    line("glock", 17, HOOK_P, 46, up=12)
-    line("vibes", 23, [(0, 0, .5, 76), (0, .5, .5, 78), (0, 1, 1, 81), (0, 2.5, .5, 83), (0, 3, 1, 85),
-                       (1, 0, 2, 88), (1, 2.5, .5, 83), (1, 3, 1, 85)], 72)
+    line("flute", VS + 8, HOOK_P, 84, lead=True)
+    line("glock", VS + 8, HOOK_P, 46, up=12)
+    line("vibes", VS + 14, VIBES_LINE, 72)
     # pre: the strings climb under a swelling CC11
-    for bar in range(25, 33):
+    last = CS1 - 1
+    for bar in range(PS, CS1):
         b0 = B(bar)
         for p in voicing(b0, 12):
-            note("strings", b0, 4 if bar != 32 else 2, p, 70)
-        if bar == 32:
-            for p in voicing(B(32, 2), 12):
-                note("strings", B(32, 2), 2, p, 76)
-    for k in range(33):
-        cc("strings", B(25) + k, 11, 50 + int(77 * k / 32))
-    cc("strings", B(33), 11, 96)
+            note("strings", b0, 4 if bar != last else 2, p, 70)
+        if bar == last:
+            for p in voicing(B(last, 2), 12):
+                note("strings", B(last, 2), 2, p, 76)
+    for k in range(4 * PRE_LEN + 1):
+        cc("strings", B(PS) + k, 11, 50 + int(77 * k / (4 * PRE_LEN)))
+    cc("strings", B(CS1), 11, 96)
     # choruses
-    for start in (33, 65):
+    for start in (CS1, CS2):
         line("flute", start, CHORUS_MEL, 92, lead=True)
         line("lead", start, CHORUS_MEL, 60)
         line("glock", start, CHORUS_MEL, 56, up=12)
@@ -365,45 +659,47 @@ def write_leads() -> None:
             for p in voicing(b0, 12)[1:]:
                 note("strings", b0, 4, p, 56)
     # float: kalimba arpeggios, long flute notes, choir
-    for bar in range(49, 57):
+    for bar in range(FS, FS + 8):
         b0 = B(bar)
         t = tones(b0, 76, 91)
         for q in range(8):
             if q in (3, 7) and bar % 2 == 0:
                 continue
-            note("kalimba", b0 + q / 2 + (.25 if q == 5 else 0), .5, t[[0, 2, 4, 3, 1, 3, 5, 2][q] % len(t)],
+            note("kalimba", b0 + q / 2 + (.25 if q == 5 else 0), .5, t[KALIMBA[q] % len(t)],
                  70 if q % 4 == 0 else 56)
         if bar % 2 == 1:
             for p in voicing(b0, 12):
-                note("choir", b0, 8 if bar < 55 else 4, p, 56)
-        if bar == 56:
+                note("choir", b0, 8 if bar < FS + 6 else 4, p, 56)
+        if bar == FS + 7:
             for p in voicing(b0, 12):
                 note("choir", b0, 4, p, 60)
-    line("flute", 49, [(0, 0, 7, 88), (2, 0, 7, 87), (4, 0, 7, 85), (6, 0, 3.5, 83), (7, 0, 2, 81), (7, 2, 1, 83),
-                       (7, 3, 1, 85)], 70, lead=True)
-    # verse 2: steel pan takes the tune, kalimba sprinkles the gaps
-    line("steel", 57, STEEL_MEL, 84, lead=True)
-    line("kalimba", 57, STEEL_MEL, 46, up=12)
-    # outro: the first chorus phrase on flute, landing on the tonic (F by now)
-    line("flute", 81, CHORUS_MEL[:15] + [(4, 0, 7.5, 88)], 84, lead=True)
-    line("glock", 81, CHORUS_MEL[:15] + [(4, 0, 4, 88)], 48, up=12)
-    for bar in range(81, 87):
+    line("flute", FS, FLOAT_MEL, 70, lead=True)
+    # verse 2: steel pan takes the tune, kalimba sprinkles the gaps (a long verse 2 brings the hook back after it)
+    line("steel", V2S, STEEL_MEL, 84, lead=True)
+    line("kalimba", V2S, STEEL_MEL, 46, up=12)
+    if V2_LEN == 16:
+        line("flute", V2S + 8, HOOK_P, 80, lead=True)
+        line("glock", V2S + 8, HOOK_P, 44, up=12)
+    # outro: the first chorus phrase on flute, landing on the tonic (in the lifted key by now)
+    head = [n for n in CHORUS_MEL if n[0] < 4]
+    line("flute", OS, head + [(4, 0, 7.5, OUTRO_END)], 84, lead=True)
+    line("glock", OS, head + [(4, 0, 4, OUTRO_END)], 48, up=12)
+    for bar in range(OS, BARS + 1):
         b0 = B(bar)
-        if bar <= 85:
+        if bar <= END:
             for p in voicing(b0, 12):
-                note("choir", b0, 4 if bar < 85 else 8, p, 58)
-        if bar >= 83:
+                note("choir", b0, 4 if bar < END else 8, p, 58)
+        if bar >= OS + 2:
             t = tones(b0, 76, 91)
             for q in range(8):
-                note("kalimba", b0 + q / 2, .5, t[[0, 2, 4, 3, 1, 3, 5, 2][q] % len(t)], 56 - 4 * (bar - 83))
+                note("kalimba", b0 + q / 2, .5, t[KALIMBA[q] % len(t)], 56 - 4 * (bar - OS - 2))
     # the pad under everything except the choruses, which have the choir
-    for bar in range(1, 86, 2):
+    for bar in range(1, END + 1, 2):
         if section(bar) in ("chorus", "chorus2"):
             continue
         b0 = B(bar)
         for p in voicing(b0):
-            note("pad", b0, 8 if bar < 85 else 8, p, 60)
-
+            note("pad", b0, 8, p, 60)
 
 # ------------------------------------------------------------------ midi + fluidsynth
 def vlq(n: int) -> bytes:
@@ -462,7 +758,7 @@ def render(name: str, tmp: Path) -> np.ndarray:
     n = min(N, len(x))
     out[:n] = x[:n, :2]
     if name == "flute":
-        out = iowa_lead.sampled_stem("flute", NOTES[name], CTRL[name], SPB, out, STEMS[name][2])
+        out = iowa_lead.sampled_stem(LEAD_INST, NOTES[name], CTRL[name], SPB, out, STEMS[name][2])
     return out
 
 
@@ -599,29 +895,26 @@ def load(rel: str) -> np.ndarray:
 
 # ------------------------------------------------------------------ drums
 def drums() -> tuple[dict[str, np.ndarray], list[float]]:
-    k = {"kick": load("tr909/tr909_kick.wav"), "clap": load("tr808/handclap.wav"), "snare": load("tr909/snare.wav"),
-         "hat": load("tr909/hat-c.wav"), "open": load("tr909/hat-o.wav"), "shaker": load("latin/shaker_1.wav"),
-         "bongo_h": load("latin/bongo_h.wav"), "bongo_l": load("latin/bongo_l.wav"), "rim": load("tr808/rimshot.wav"),
-         "tamb": load("latin/tamb_shk.wav"), "clave": load("tr808/clave.wav"), "tri": load("latin/triangle.wav")}
+    k = {n: load(f) for n, f in KIT_FILES.items()}
     st = {n: np.zeros((N, 2), np.float32) for n in ("kick", "clap", "hats", "perc")}
     kicks: list[float] = []
     for bar in range(1, BARS + 1):
         s = section(bar)
         b0 = B(bar)
-        full = s in ("verse", "chorus", "verse2", "chorus2") or bar in (81, 82)
-        if bar <= 4 or bar >= 85 or (s == "float" and bar < 53):
+        full = s in ("verse", "chorus", "verse2", "chorus2") or bar in (OS, OS + 1)
+        if bar <= 4 or bar >= END or (s == "float" and bar < FS + 4):
             continue
         # kick
-        if s == "pre" and bar < 31:
+        if s == "pre" and bar < CS1 - 2:
             kq = [0, 2]
-        elif s == "float" or bar in (83, 84):
-            kq = [0, 1, 2, 3] if bar not in (83, 84) else []
+        elif s == "float" or bar in (OS + 2, OS + 3):
+            kq = [0, 1, 2, 3] if bar not in (OS + 2, OS + 3) else []
         else:
             kq = [0, 1, 2, 3]
         for q in kq:
             place(st["kick"], k["kick"], b0 + q, 1.0 if s != "float" else 0.6)
             kicks.append(sw(b0 + q) * SPB)
-        if bar == 32:
+        if bar == CS1 - 1:
             for q in (2.5, 3, 3.25, 3.5, 3.75):
                 place(st["kick"], k["kick"], b0 + q, 0.8)
         # backbeat
@@ -630,11 +923,11 @@ def drums() -> tuple[dict[str, np.ndarray], list[float]]:
                 place(st["clap"], k["clap"], b0 + q, 0.9, 0.05)
             if s in ("chorus", "chorus2"):
                 place(st["clap"], k["snare"], b0 + 3, 0.35)
-        elif s == "pre" and bar < 31:
+        elif s == "pre" and bar < CS1 - 2:
             place(st["clap"], k["clap"], b0 + 2, 0.9)
-        if bar in (31, 32) or bar in (47, 48, 56, 64, 79):       # the roll / fills into the next section
-            steps = 16 if bar in (32, 56, 64) else 8
-            start = 0 if bar in (31, 32, 56) else 2
+        if bar in (CS1 - 2, CS1 - 1) or bar in (CS1 + 14, CS1 + 15, FS + 7, CS2 - 1, CS2 + 14):   # the roll / fills
+            steps = 16 if bar in (CS1 - 1, FS + 7, CS2 - 1) else 8
+            start = 0 if bar in (CS1 - 2, CS1 - 1, FS + 7) else 2
             for j in range(int((4 - start) * steps / 4)):
                 q = start + j * 4 / steps
                 v = 0.25 + 0.65 * (q / 4) ** 1.5
@@ -642,7 +935,7 @@ def drums() -> tuple[dict[str, np.ndarray], list[float]]:
         # hats
         for j in range(16):
             q = j / 4
-            if s in ("pre",) and bar < 31 and j % 2:
+            if s in ("pre",) and bar < CS1 - 2 and j % 2:
                 continue
             if s == "float" and j % 2:
                 continue
@@ -693,8 +986,8 @@ def chimes() -> np.ndarray:
     """the boot chime (bar 1), the glass arpeggio (intro, float, outro) and the closing chime"""
     out = np.zeros((N, 2), np.float32)
     for i, m in enumerate([64, 71, 76, 80, 83, 88]):              # E major, rising like a desktop starting up
-        glass(out, 0.3 * i, m + 12 * (m < 70), 0.9 - 0.08 * i, -0.6 + 0.24 * i, tau=2.4)
-    for bar in list(range(1, 9)) + list(range(49, 57)) + list(range(81, 85)):
+        glass(out, 0.3 * i, m + 12 * (m < 70) + KEY, 0.9 - 0.08 * i, -0.6 + 0.24 * i, tau=2.4)
+    for bar in list(range(1, 9)) + list(range(FS, FS + 8)) + list(range(OS, OS + 4)):
         b0 = B(bar)
         t = tones(b0, 84, 99)
         for j in range(8):
@@ -702,8 +995,8 @@ def chimes() -> np.ndarray:
                 continue
             glass(out, b0 + j / 2, t[(j * 2 + j // 4 + bar) % len(t)], 0.28 if j % 2 else 0.4,
                   0.6 * np.sin(j * 1.3 + bar), tau=0.5)
-    for i, m in enumerate([95, 88, 84, 81, 77]):                  # closing chime, falling in F
-        glass(out, B(85) + 0.35 * i, m, 0.7, 0.5 - 0.25 * i, tau=2.6)
+    for i, m in enumerate([94, 87, 83, 80, 76]):                  # closing chime, falling in the lifted key
+        glass(out, B(END) + 0.35 * i, m + KEY + LIFT, 0.7, 0.5 - 0.25 * i, tau=2.6)
     return out
 
 
@@ -716,7 +1009,7 @@ def bubbles() -> np.ndarray:
     dens = {"intro": 10, "verse": 3, "pre": 5, "chorus": 3, "float": 18, "verse2": 4, "chorus2": 3, "outro": 12}
     for bar in range(1, BARS + 1):
         r = np.random.default_rng(1000 + bar)
-        for _ in range(dens[section(bar)] if bar < 86 else 6):
+        for _ in range(dens[section(bar)] if bar < BARS else 6):
             a = int(sec_t(bar) * SR + r.uniform(0, 4 * SPB * SR))
             dur = r.uniform(0.03, 0.1)
             n = min(int(dur * SR), N - a)
@@ -757,10 +1050,10 @@ def air() -> np.ndarray:
 
 
 def whooshes() -> np.ndarray:
-    """noise risers into 33, 57, 65 and 81, a crash-like splash on each downbeat"""
+    """noise risers into the choruses, verse 2 and the outro, a crash-like splash on each downbeat"""
     out = np.zeros((N, 2), np.float32)
     r = np.random.default_rng(31)
-    for bar, ln in [(33, 4), (57, 2), (65, 4), (81, 2), (9, 2)]:
+    for bar, ln in [(CS1, 4), (V2S, 2), (CS2, 4), (OS, 2), (VS, 2)]:
         a, b = int(sec_t(bar - ln) * SR), int(sec_t(bar) * SR)
         n = b - a
         nz = r.standard_normal((n, 2)).astype(np.float32)
@@ -814,14 +1107,50 @@ def fits() -> list[tuple[float, int, str]]:
     return bad
 
 
+def plan() -> dict:
+    """what the seed chose"""
+    bars = lambda part, start: [(start + off, real_name(c, shift(start + off))) for off, c in part]
+    prog = lambda names, start, step=1: bars([(i * step, c) for i, c in enumerate(names)], start)
+    return {
+        "title": TITLE, "seed": SEED, "bpm": BPM, "swing": SW, "length_s": round(LENGTH_S, 3), "bars": BARS,
+        "key": key_name(KEY) + f" -> {key_name(KEY + LIFT)} (bar {LIFT_BAR})", "sections": SECTIONS,
+        "chords": {"intro": prog(INTRO, 1, 2), "verse": prog(VERSE, VS, 2), "pre": prog(PRE, PS),
+                   "chorus": prog(CHORUS, CS1), "float": bars(FLOAT, FS), "verse2": bars(VERSE2, V2S),
+                   "outro": bars(OUTRO, OS)},
+        "sounds": {"programs": {n: STEMS[n][0] for n in STEMS}, "tune": LEAD_INST,
+                   "lmms": {n: LMMS_VOICES[n] for n in ("glock", "choir", "strings")},
+                   "kit": {n: KIT_FILES[n] for n in ("kick", "clap", "hat", "shaker", "bongo_h")}},
+        "hook": [m + KEY for *_x, m in HOOK_P], "chorus_tune": [m + KEY for *_x, m in CHORUS_MEL],
+    }
+
+
+def write_plan(info: dict) -> None:
+    pl = info["plan"]
+    lines = [f"# {TITLE}", "", f"Seed {SEED} of bountiful/skyport.py (the band, arrangement and mix of Skyport '97).",
+             "", f"- {pl['bpm']} bpm, swing {pl['swing']}, {pl['bars']} bars, "
+             f"{int(LENGTH_S // 60)}:{LENGTH_S % 60:05.2f}", f"- {pl['key']}",
+             f"- the tune on {LEAD_INST}; programs {pl['sounds']['programs']}", "", "| section | bars | chords |",
+             "|---|---|---|"]
+    for s, a, b in SECTIONS:
+        ch = " ".join(c for _b, c in pl["chords"].get(s, pl["chords"]["chorus"] if s == "chorus2" else []))
+        lines.append(f"| {s} | {a}-{b} | {ch} |")
+    lines += ["", f"Exports: {', '.join(info['exports'])}", ""]
+    (OUT / "plan.md").write_text("\n".join(lines))
+
+
 def main() -> int:
-    for d in ("stems", "exports"):
-        (OUT / d).mkdir(parents=True, exist_ok=True)
     write_keys()
     write_marimba()
     write_bass()
     write_leads()
-    (OUT / "skyport.mid").write_bytes(smf([tempo_track()] + [stem_track(n) for n in STEMS]))
+    midi = smf([tempo_track()] + [stem_track(n) for n in STEMS])
+    if ARGS.dry:
+        print(json.dumps({"plan": plan(), "fits": fits(), "midi_md5": hashlib.md5(midi).hexdigest(),
+                          "out": str(OUT.relative_to(ROOT))}, default=float))
+        return 0
+    for d in ("stems", "exports"):
+        (OUT / d).mkdir(parents=True, exist_ok=True)
+    (OUT / MIDNAME).write_bytes(midi)
 
     print("render", flush=True)
     st = render_lmms([n for n in STEMS if n in LMMS_VOICES]) if LMMS else {}
@@ -845,12 +1174,12 @@ def main() -> int:
     st["lead"] = filt(filt(st["lead"], "highpass", 400), "lowpass", 6000)
     st["chimes"] = filt(st["chimes"], "highpass", 300)
     # the kit comes in through a lowpass over bars 5-8; the pre opens up toward the chorus
-    st["kick"] = sweep(st["kick"], [(0, 300), (sec_t(9) - 1, 300), (sec_t(9), 20000)])
+    st["kick"] = sweep(st["kick"], [(0, 300), (sec_t(VS) - 1, 300), (sec_t(VS), 20000)])
     for n in ("clap", "hats", "perc"):
-        st[n] = sweep(st[n], [(0, 500), (sec_t(9) - 0.2, 6000), (sec_t(9), 20000)])
+        st[n] = sweep(st[n], [(0, 500), (sec_t(VS) - 0.2, 6000), (sec_t(VS), 20000)])
     for n in ("ep", "marimba", "bass"):
-        st[n] = sweep(st[n], [(0, 20000), (sec_t(25), 20000), (sec_t(25) + .01, 1800), (sec_t(32), 9000),
-                              (sec_t(33) - .01, 9000), (sec_t(33), 20000)])
+        st[n] = sweep(st[n], [(0, 20000), (sec_t(PS), 20000), (sec_t(PS) + .01, 1800), (sec_t(CS1 - 1), 9000),
+                              (sec_t(CS1) - .01, 9000), (sec_t(CS1), 20000)])
     # off-beat pump
     pump = duck(kicks, 4.5)
     for n in ("bass", "ep", "pad", "strings", "choir", "marimba"):
@@ -870,8 +1199,8 @@ def main() -> int:
         groups[GROUP.get(n, "music")] += x
     ret = reverb(hall_in, 2.6, 7) * 0.7 + echo(echo_in, 0.75) * 0.6
     # the drums sit a touch lower in the float; the whole mix closes at the end
-    groups["drums"] *= env([(0, 1), (sec_t(49), 1), (sec_t(49) + .1, 0.7), (sec_t(57) - .1, 0.7),
-                            (sec_t(57), 1), (LENGTH_S, 1)])[:, None]
+    groups["drums"] *= env([(0, 1), (sec_t(FS), 1), (sec_t(FS) + .1, 0.7), (sec_t(V2S) - .1, 0.7),
+                            (sec_t(V2S), 1), (LENGTH_S, 1)])[:, None]
     mix = sum(groups.values()) + ret
     mix = filt(mix, "highpass", 38)
     mix = mix + 0.4 * filt(mix, "bandpass", [2000, 5500]) + 0.45 * filt(mix, "highpass", 4500) + 0.25 * filt(mix, "highpass", 9000)   # glossy air shelf
@@ -902,7 +1231,7 @@ def main() -> int:
         mix *= db(-1.0 - tp)
     mix = mix.astype(np.float32)
 
-    base = OUT / "exports" / f"Skyport 97 - {ARTIST}"
+    base = OUT / "exports" / f"{TITLE.replace("'", "")} - {ARTIST}"
     wav = base.with_suffix(".wav")
     sf.write(wav, mix, SR, subtype="PCM_24")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-c:a", "libmp3lame", "-b:a", "320k",
@@ -914,16 +1243,21 @@ def main() -> int:
     bad = fits()
     pre_end = int((sec_t(5) - 0.05) * SR)
     checks = {
-        "length 2:52 (172.000 s)": abs(dur - 172.0) < 0.001,
+        f"length {int(LENGTH_S // 60)}:{LENGTH_S % 60:06.3f}": abs(dur - LENGTH_S) < 0.001,
         "loudness -11 +/- 0.5 LUFS": abs(lufs - TARGET_LUFS) <= 0.5,
         "true peak <= -1.0 dBTP": tp <= -0.95,
         "every stem has audio": all(np.abs(x).max() > 1e-4 for x in st.values()),
         "no drums before bar 5": max(np.abs(st[n][:pre_end]).max() for n in ("kick", "clap", "hats", "perc")) < 1e-4,
         "float >= 3 LU under the choruses": min(secs["chorus"], secs["chorus2"]) - secs["float"] >= 3,
         "every lead note fits its chord": not bad,
-        "Aqua Runner hook kept note for note": [m for *_x, m in HOOK_P] == [m for *_x, m in HOOK],
-        "ends in F (key lift held)": chord_at(B(85))[1] == 1,
+        f"ends in {key_name(KEY + LIFT)} (key lift held)": chord_at(B(END))[1] == KEY + LIFT,
     }
+    tune = ([m for *_x, m in HOOK_P], [m for *_x, m in CHORUS_MEL])
+    if SEED is None:
+        checks["Aqua Runner hook kept note for note"] = tune[0] == [m for *_x, m in HOOK]
+    else:
+        checks["a tune of its own (not Skyport's hook or chorus)"] = tune[0] != SKYPORT_TUNE[0] and \
+            tune[1] != SKYPORT_TUNE[1]
     for k, ok in checks.items():
         print(f"{'ok  ' if ok else 'FAIL'} {k}")
     if bad:
@@ -931,10 +1265,13 @@ def main() -> int:
     print("sections", secs)
     print(f"{sum(checks.values())}/{len(checks)} checks, {lufs:.2f} LUFS, TP {tp:.2f} dBTP, "
           f"{int(dur // 60)}:{dur % 60:05.2f}")
-    info = {"title": TITLE, "artist": ARTIST, "bpm": BPM, "key": "E major -> F major (bar 72)", "bars": BARS,
+    info = {"title": TITLE, "artist": ARTIST, "bpm": BPM, "key": f"{key_name(KEY)} -> {key_name(KEY + LIFT)} (bar {LIFT_BAR})", "bars": BARS,
             "sections": SECTIONS, "lmms": {n: LMMS_VOICES[n] for n in by_lmms}, "levels_lufs": measured, "sections_lufs": secs,
             "checks": {"lufs": round(lufs, 2), "true_peak_db": round(tp, 2), "length_s": dur, "pass": checks},
             "exports": [str(base.with_suffix(e).relative_to(ROOT)) for e in (".wav", ".mp3")]}
+    if SEED is not None:
+        info["seed"], info["plan"] = SEED, plan()
+        write_plan(info)
     (OUT / "render_info.json").write_text(json.dumps(info, indent=1, default=float))
     return 0 if all(checks.values()) else 1
 

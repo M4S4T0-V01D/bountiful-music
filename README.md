@@ -157,7 +157,7 @@ Tests: `$PY tests/test_electronium.py` (Electronium, credits, friends), `$PY tes
   - `synthesis/`: the Synthesis Lab: engines, routing, modulation, projects, demos ([docs/synthesis-lab.md](docs/synthesis-lab.md))
   - the ecosystem: `features.py`, `laws.py`, `evaluators.py`, `evolve.py`, `discover.py`, `lineage.py`, `network.py`, `intent.py`, `studio.py`, `timbre.py`, `observatory.py` ([docs/ecosystem.md](docs/ecosystem.md))
   - `lmms_sounds.py`: the LMMS sounds on this computer: catalog, previews, the octave check, giving them to a song's parts
-  - `skyport.py`: Skyport '97 (`--lmms` plays it with LMMS sounds)
+  - `skyport.py`: Skyport '97, and the seeded song maker built on it: `--seed N` makes a new song with the same band, arrangement and mix, but its own key, tempo, swing, form, chords, tunes, patterns and sounds (`--title` names it, `--lmms` plays it with LMMS sounds, `--dry` prints the plan and writes no audio). Without a seed it's Skyport '97 note for note
   - `gamemusic.py`: game-music export: loops, intensity states, layers, stingers, Godot/Unity players ([docs/game-music.md](docs/game-music.md))
   - `daw/`: the PySide6 app (`daw/start.py`: the Start page, `daw/gamemusic.py`: the Game music tab, `daw/lab.py`: the Sound lab tab, `daw/observatory.py`: the Ideas and history tab, `daw/sounds.py`: the LMMS sounds tab)
 - `genres/`: presets and drum kits
