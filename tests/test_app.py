@@ -43,7 +43,7 @@ def test_updater_pulls_new_commits():
             assert st["behind"] == 1 and "two: a new feature" in st["changes"][0], st
             logs = []
             assert updater.update(log=logs.append)
-            assert (app / "a.txt").read_text() == "2" and updater.check()["behind"] == 0
+            assert (app / "a.txt").read_text(encoding="utf-8") == "2" and updater.check()["behind"] == 0
             updater.CODE = src                      # the source repo itself: nothing to update from
             assert not updater.check()["ok"]
         finally:
@@ -135,7 +135,7 @@ def test_the_app_never_needs_tkinter():
     for f in sorted((ROOT / "bountiful").rglob("*.py")):
         if f.name == "app.py" and f.parent.name == "bountiful":
             continue
-        for node in ast.walk(ast.parse(f.read_text(), str(f))):
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"), str(f))):
             mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                 [node.module or ""] if isinstance(node, ast.ImportFrom) else []
             assert not any(m.split(".")[0] in ("tkinter", "midi_studio") for m in mods), (f, node.lineno, mods)

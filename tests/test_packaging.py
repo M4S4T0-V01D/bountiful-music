@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_dependencies_match_requirements():
-    proj = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    proj = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     declared = set(proj["dependencies"]) | {d for ds in proj["optional-dependencies"].values() for d in ds}
-    reqs = {ln.strip() for ln in (ROOT / "requirements.txt").read_text().splitlines()
+    reqs = {ln.strip() for ln in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
             if ln.strip() and not ln.startswith("#")}
     assert declared == reqs, (declared ^ reqs)
     assert proj["license"] == "GPL-3.0-or-later" and proj["requires-python"] == ">=3.11"

@@ -40,7 +40,7 @@ class Electronium:
                                 salt=salt, novelty_max=novelty_max)
             except (ValueError, KeyError) as ex:
                 raise ComposerError(f"the Electronium could not write Bounty {bounty} in {style}: {ex}") from ex
-            src = json.loads((track / "source.json").read_text())
+            src = json.loads((track / "source.json").read_text(encoding="utf-8"))
             # origin.style is the style the song was written in ("auto" resolves to one); the request is kept too
             song = song_from_folder(track, self.identity, src.get("style") or style, bounty, requested_style=style,
                                     **{k: src[k] for k in ("form", "salt") if src.get(k) is not None})

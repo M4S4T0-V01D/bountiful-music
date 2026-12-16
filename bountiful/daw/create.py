@@ -7,6 +7,7 @@ other folder, including all folders made before song.json existed, is rendered b
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -90,7 +91,9 @@ def render(folder: Path, bars: str | None = None, log=print) -> int:
     if o.get("lmms"):
         cmd.append("--lmms")
     log(" ".join(cmd))
-    p = subprocess.Popen(cmd, cwd=script.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}           # the log is read as UTF-8 on every platform
+    p = subprocess.Popen(cmd, cwd=script.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         encoding="utf-8", errors="replace", env=env)
     for line in p.stdout:
         log(line.rstrip())
     return p.wait()

@@ -204,7 +204,7 @@ def from_midi(data: bytes) -> dict:
 
 def _json(path: Path):
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         return None
 
@@ -221,7 +221,7 @@ def from_track_folder(folder: Path | str) -> dict:
     info = _json(folder / "exports" / "render_info.json") or _json(folder / "render_info.json") or {}
     mixer = _json(folder / "mixer.json")
     try:
-        inst = tomllib.loads((folder / "instruments.toml").read_text())
+        inst = tomllib.loads((folder / "instruments.toml").read_text(encoding="utf-8"))
     except FileNotFoundError:
         inst = None
 
@@ -268,7 +268,7 @@ def to_track_folder(song: dict, folder: Path | str, instruments_toml: bool = Tru
         raise ValueError(f"origin.midi must be a plain .mid file name, not {mid!r}")
     (folder / mid).write_bytes(to_midi(song))
     if instruments_toml and song.get("instruments") is not None:
-        (folder / "instruments.toml").write_text(to_toml(song["instruments"]))
+        (folder / "instruments.toml").write_text(to_toml(song["instruments"]), encoding="utf-8")
     extra = song.get("extra") or {}
     source = dict(extra.get("source") or {})
     source.setdefault("title", song["meta"].get("title") or folder.name)
@@ -277,11 +277,11 @@ def to_track_folder(song: dict, folder: Path | str, instruments_toml: bool = Tru
             source.setdefault(k, song["origin"][k])
     if song["sections"]:
         source.setdefault("sections", song["sections"])
-    (folder / "source.json").write_text(json.dumps(source, indent=1))
+    (folder / "source.json").write_text(json.dumps(source, indent=1), encoding="utf-8")
     if extra.get("mixer") is not None:
-        (folder / "mixer.json").write_text(json.dumps(extra["mixer"], indent=1))
+        (folder / "mixer.json").write_text(json.dumps(extra["mixer"], indent=1), encoding="utf-8")
     if isinstance(extra.get("notes"), str):
-        (folder / "notes.txt").write_text(extra["notes"])
+        (folder / "notes.txt").write_text(extra["notes"], encoding="utf-8")
     save(song, folder / "song.json")
     return folder
 
@@ -372,9 +372,9 @@ def dumps(song: dict) -> str:
 
 def save(song: dict, path: Path | str) -> Path:
     path = Path(path)
-    path.write_text(dumps(check(song)))
+    path.write_text(dumps(check(song)), encoding="utf-8")
     return path
 
 
 def load(path: Path | str) -> dict:
-    return check(migrate(json.loads(Path(path).read_text())))
+    return check(migrate(json.loads(Path(path).read_text(encoding="utf-8"))))

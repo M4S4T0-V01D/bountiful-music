@@ -44,7 +44,7 @@ class Abundant:
             am = Path(files[0])
             track = B.produce(am, g, title, out=td / "track", seed=arrangement_seed, log=quiet)
             song = song_from_folder(track, self.identity, style, seed, arrangement_seed=arrangement_seed)
-            song["extra"]["abundant"] = json.loads(am.read_text())
+            song["extra"]["abundant"] = json.loads(am.read_text(encoding="utf-8"))
         song["extra"].get("source", {}).pop("song", None)   # a temporary path; the song itself is in extra
         return song
 

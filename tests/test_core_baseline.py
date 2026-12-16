@@ -34,7 +34,7 @@ def script(name: str) -> Path:
 
 def extract(path: Path, names: set[str], env: dict) -> dict:
     """the named top-level functions of a file, defined in a namespace holding env"""
-    src = path.read_text()
+    src = path.read_text(encoding="utf-8")
     tree = ast.parse(src)
     body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
     ns = {"np": np, "signal": signal, "struct": struct, **env}
@@ -120,7 +120,7 @@ def test_instrument_map_writer_matches_midi_studio():
              "tracks": {"drums": {"kind": "kit", "map": {"36": "kick.wav", "38 snare": "s.wav"},
                                   "sounds": {"a": [1, 2.5]}, "stems": {"x": "y"}, "gain_db": -3}},
              "automation": [{"track": "ep", "points": [[0, 1.0], [4, 0.5]]}]}]
-    cfgs += [tomllib.loads(f.read_text()) for f in sorted((ROOT / "tracks").glob("*/instruments.toml"))]
+    cfgs += [tomllib.loads(f.read_text(encoding="utf-8")) for f in sorted((ROOT / "tracks").glob("*/instruments.toml"))]
     for cfg in cfgs:
         assert instruments.to_toml(cfg) == ref["to_toml"](cfg), cfg.get("meta")
         assert tomllib.loads(instruments.to_toml(cfg)) == tomllib.loads(ref["to_toml"](cfg))

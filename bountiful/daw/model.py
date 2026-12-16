@@ -76,7 +76,7 @@ class Track:
 
     def render_info(self) -> dict:
         try:
-            return json.loads((self.folder / "exports" / "render_info.json").read_text())
+            return json.loads((self.folder / "exports" / "render_info.json").read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
             return {}
 
@@ -100,7 +100,7 @@ class Track:
 
     def notes_text(self) -> str:
         try:
-            return (self.folder / "notes.txt").read_text()
+            return (self.folder / "notes.txt").read_text(encoding="utf-8")
         except FileNotFoundError:
             return ""
 
@@ -193,7 +193,7 @@ def load(folder: Path) -> Track:
     folder = Path(folder)
     tr = Track(folder, title=folder.name.replace("-", " ").title())
     try:
-        tr.source = json.loads((folder / "source.json").read_text())
+        tr.source = json.loads((folder / "source.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         tr.source = {}
     tr.title = tr.source.get("title") or tr.title
