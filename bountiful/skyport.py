@@ -52,11 +52,13 @@ from pathlib import Path
 import numpy as np
 import pyloudnorm as pyln
 import soundfile as sf
-from scipy import ndimage, signal
+from scipy import signal
 
 import iowa_lead
 import paths
 from core import ir
+from pipeline import master as pmaster
+from pipeline import mix as pmix
 
 ap = argparse.ArgumentParser(description="Skyport '97, or a new song from a seed")
 ap.add_argument("--lmms", action="store_true", help="play the song with LMMS sounds")
@@ -64,6 +66,7 @@ ap.add_argument("--seed", type=int, help="write a new song from this seed")
 ap.add_argument("--title", help="the seeded song's title (default: one made from the seed)")
 ap.add_argument("--dry", action="store_true", help="print the plan as JSON, render nothing")
 ap.add_argument("--ir", type=Path, metavar="PATH", help="write the song as Song IR JSON to PATH, render nothing")
+ap.add_argument("--out", type=Path, metavar="DIR", help="render into DIR instead of tracks/<slug>")
 ARGS = ap.parse_args()
 if ARGS.title and ARGS.seed is None:
     ap.error("--title needs --seed")
@@ -90,7 +93,7 @@ else:
     TITLE = ARGS.title or TITLE                # drawn either way, so a title doesn't change the song
     SLUG = re.sub(r"[^a-z0-9]+", "-", TITLE.lower()).strip("-")
     MIDNAME = f"{SLUG}.mid"
-OUT = ROOT / "tracks" / (SLUG + ("-lmms" if LMMS else ""))
+OUT = ARGS.out.resolve() if ARGS.out else ROOT / "tracks" / (SLUG + ("-lmms" if LMMS else ""))
 LMMS_VOICES = {  # --lmms: the sound each stem gets (lmms_sounds ids); the flute stays on the Iowa samples
     "ep": "zynaddsubfx-rhodes-dx-rhodes-2", "marimba": "mallets-stk-physical-models-marimba",
     "glock": "zynaddsubfx-laba170bank-pianobell","vibes": "mallets-stk-physical-models-vibraphone",
@@ -807,18 +810,7 @@ def filt(x, kind, f, order=2):
 
 def sweep(x: np.ndarray, pts: list[tuple[float, float]], block: int = 512) -> np.ndarray:
     """a lowpass whose cutoff follows (seconds, Hz) points, blockwise with the filter state carried"""
-    ts, fs = zip(*pts)
-    out = np.empty_like(x)
-    zi = np.zeros((1, 2, 2))
-    for a in range(0, len(x), block):
-        fc = float(np.interp(a / SR, ts, fs))
-        if fc >= 19000:
-            out[a:a + block] = x[a:a + block]
-            zi[:] = 0
-            continue
-        sos = signal.butter(2, fc, "lowpass", fs=SR, output="sos")
-        out[a:a + block], zi = signal.sosfilt(sos, x[a:a + block], axis=0, zi=zi)
-    return out
+    return pmix.sweep(x, pts, SR, block)
 
 
 def env(pts: list[tuple[float, float]]) -> np.ndarray:
@@ -841,42 +833,19 @@ def true_peak_db(x: np.ndarray) -> float:
 
 def pan(x: np.ndarray, p: float) -> np.ndarray:
     """mono -> stereo, p in -1..1"""
-    return np.stack([x * np.sqrt((1 - p) / 2), x * np.sqrt((1 + p) / 2)], 1).astype(np.float32)
+    return pmix.pan(x, p)
 
 
 def reverb(x: np.ndarray, rt60: float, seed: int, lp: float = 7000) -> np.ndarray:
-    r = np.random.default_rng(seed)
-    n = int(rt60 * SR)
-    t = np.arange(n) / SR
-    ir = r.standard_normal((n, 2)) * np.exp(-6.9 * t / rt60)[:, None]
-    ir[: int(0.012 * SR)] = 0
-    ir = filt(ir, "lowpass", lp)
-    ir /= np.sqrt(np.sum(ir ** 2, axis=0))
-    return np.stack([signal.fftconvolve(x[:, c], ir[:, c])[:N] for c in range(2)], 1).astype(np.float32)
+    return pmix.reverb(x, rt60, seed, SR, lp)
 
 
 def echo(x: np.ndarray, beats: float, fb: float = 0.35, taps: int = 6) -> np.ndarray:
-    d = int(beats * SPB * SR)
-    out = np.zeros_like(x)
-    for k in range(1, taps + 1):
-        g = fb ** k
-        sl = x[:N - d * k] * g
-        if k % 2:
-            sl = sl[:, ::-1]                                   # ping-pong
-        out[d * k:] += sl
-    return filt(filt(out, "highpass", 400), "lowpass", 6000)
+    return pmix.echo(x, beats, SPB, SR, fb, taps)
 
 
 def duck(times: list[float], depth_db: float, release: float = 0.16) -> np.ndarray:
-    g = np.ones(N, np.float32)
-    n = int(release * 3 * SR)
-    shape = 1 - (1 - db(-depth_db)) * np.exp(-np.arange(n) / (release * SR))
-    for t in times:
-        a = int(t * SR)
-        m = min(n, N - a)
-        if m > 0:
-            g[a:a + m] = np.minimum(g[a:a + m], shape[:m])
-    return g[:, None]
+    return pmix.duck(times, N, SR, depth_db, release)
 
 
 def place(out: np.ndarray, x: np.ndarray, beat: float, gain: float, p: float = 0.0) -> None:
@@ -1167,6 +1136,11 @@ def song_ir() -> dict:
     return ir.check(song)
 
 
+def rel(p: Path) -> str:
+    """p relative to the repo when it is inside it (--out may point elsewhere)"""
+    return str(p.relative_to(ROOT) if p.is_relative_to(ROOT) else p)
+
+
 def main() -> int:
     write_keys()
     write_marimba()
@@ -1178,7 +1152,7 @@ def main() -> int:
         return 0
     if ARGS.dry:
         print(json.dumps({"plan": plan(), "fits": fits(), "midi_md5": hashlib.md5(midi).hexdigest(),
-                          "out": str(OUT.relative_to(ROOT))}, default=float))
+                          "out": rel(OUT)}, default=float))
         return 0
     for d in ("stems", "exports"):
         (OUT / d).mkdir(parents=True, exist_ok=True)
@@ -1217,51 +1191,20 @@ def main() -> int:
     for n in ("bass", "ep", "pad", "strings", "choir", "marimba"):
         st[n] = st[n] * (pump if n != "bass" else duck(kicks, 7.0, 0.11))
 
-    measured, groups = {}, {g: np.zeros((N, 2), np.float32) for g in ("drums", "bass", "music", "atmos")}
-    hall_in, echo_in = np.zeros((N, 2), np.float32), np.zeros((N, 2), np.float32)
-    for n, x in st.items():
-        x = level(x, LEVELS[n])
-        measured[n] = round(loud(x), 2)
-        sf.write(OUT / "stems" / f"{n}.wav", x, SR, subtype="PCM_24")
-        h, e = SENDS.get(n, (0, 0))
-        if n in by_lmms:            # LMMS plays dry; fluidsynth's own reverb was part of the GS sound
-            h += LMMS_HALL
-        hall_in += x * h
-        echo_in += x * e
-        groups[GROUP.get(n, "music")] += x
+    # LMMS plays dry; fluidsynth's own reverb was part of the GS sound
+    b = pmix.bus(st, LEVELS, SENDS, GROUP, SR, extra_hall={n: LMMS_HALL for n in by_lmms},
+                 on_stem=lambda n, x: sf.write(OUT / "stems" / f"{n}.wav", x, SR, subtype="PCM_24"))
+    measured, groups, hall_in, echo_in = b["measured"], b["groups"], b["hall"], b["echo"]
     ret = reverb(hall_in, 2.6, 7) * 0.7 + echo(echo_in, 0.75) * 0.6
     # the drums sit a touch lower in the float; the whole mix closes at the end
     groups["drums"] *= env([(0, 1), (sec_t(FS), 1), (sec_t(FS) + .1, 0.7), (sec_t(V2S) - .1, 0.7),
                             (sec_t(V2S), 1), (LENGTH_S, 1)])[:, None]
     mix = sum(groups.values()) + ret
-    mix = filt(mix, "highpass", 38)
-    mix = mix + 0.4 * filt(mix, "bandpass", [2000, 5500]) + 0.45 * filt(mix, "highpass", 4500) + 0.25 * filt(mix, "highpass", 9000)   # glossy air shelf
+    mix = pmix.gloss(mix, SR)
 
-    # master: glue, gentle saturation, brickwall
+    # master: glue, gentle saturation, brickwall (the pipeline's skyport profile)
+    mix = pmaster.skyport(mix, SR, LENGTH_S, TARGET_LUFS)
     meter = pyln.Meter(SR)
-    mix *= db(TARGET_LUFS - 1.5 - meter.integrated_loudness(mix))
-    mix = np.tanh(mix * 1.15) / 1.15
-    mix = mix.astype(np.float32)
-    end = env([(0, 0), (0.05, 1), (LENGTH_S - 2.2, 1), (LENGTH_S, 0)])
-    mix *= end[:, None]
-
-    def limit(y: np.ndarray, ceil_db: float) -> np.ndarray:
-        c = db(ceil_db)
-        pk = np.abs(signal.resample_poly(y, 4, 1, axis=0)).max(axis=1).reshape(-1, 4).max(axis=1)[:len(y)]
-        g = np.minimum(1.0, c / np.maximum(pk, 1e-9))
-        g = ndimage.minimum_filter1d(g, int(0.003 * SR), origin=0)
-        rel = np.exp(-1 / (0.08 * SR))
-        g = signal.lfilter([1 - rel], [1, -rel], g[::-1])[::-1]           # attack before the peak
-        g = np.minimum(g, ndimage.minimum_filter1d(np.minimum(1.0, c / np.maximum(pk, 1e-9)), 32))
-        return (y * g[:, None]).astype(np.float32)
-
-    for _ in range(4):
-        mix *= db(TARGET_LUFS - meter.integrated_loudness(mix))
-        mix = limit(mix, -1.2)
-    tp = true_peak_db(mix)
-    if tp > -1.0:
-        mix *= db(-1.0 - tp)
-    mix = mix.astype(np.float32)
 
     base = OUT / "exports" / f"{TITLE.replace("'", "")} - {ARTIST}"
     wav = base.with_suffix(".wav")
@@ -1300,7 +1243,7 @@ def main() -> int:
     info = {"title": TITLE, "artist": ARTIST, "bpm": BPM, "key": f"{key_name(KEY)} -> {key_name(KEY + LIFT)} (bar {LIFT_BAR})", "bars": BARS,
             "sections": SECTIONS, "lmms": {n: LMMS_VOICES[n] for n in by_lmms}, "levels_lufs": measured, "sections_lufs": secs,
             "checks": {"lufs": round(lufs, 2), "true_peak_db": round(tp, 2), "length_s": dur, "pass": checks},
-            "exports": [str(base.with_suffix(e).relative_to(ROOT)) for e in (".wav", ".mp3")]}
+            "exports": [rel(base.with_suffix(e)) for e in (".wav", ".mp3")]}
     if SEED is not None:
         info["seed"], info["plan"] = SEED, plan()
         write_plan(info)

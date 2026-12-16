@@ -14,8 +14,9 @@ A song is a plain JSON-compatible dict:
                    "controllers": [[tick, [status without channel, data...](, channel)]], "end_tick"?}]
                  in MIDI track order; a header value of None means the file never set it
     layers       audio that is not MIDI (sampled drums, synthesized textures): [{"name", "kind", "source", ...}]
-    mix          levels_lufs, sends, groups
-    master       profile, target_lufs, true_peak_db
+    mix          levels_lufs, sends, groups; gain_stage_lufs (opt-in: every instrument levelled to it before the mix)
+    master       profile (pipeline.master.PROFILES: streaming, club, loud, skyport), target_lufs (wins over the
+                 profile, so legacy songs keep their value), true_peak_db
     instruments  the track folder's instruments.toml as a dict, verbatim (None if there is none)
     extra        anything else worth keeping (source.json, render_info.json, mixer.json for imported folders)
 
@@ -242,6 +243,8 @@ def from_track_folder(folder: Path | str) -> dict:
     master = (inst or {}).get("master", {})
     if master.get("target_lufs") is not None:
         song["master"]["target_lufs"] = master["target_lufs"]
+    if ((inst or {}).get("mix") or {}).get("gain_stage_lufs") is not None:
+        song["mix"]["gain_stage_lufs"] = inst["mix"]["gain_stage_lufs"]
     song["instruments"] = inst
     song["extra"] = {k: v for k, v in (("source", source or None), ("render_info", info or None),
                                        ("mixer", mixer)) if v is not None}

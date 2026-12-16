@@ -28,11 +28,12 @@ loudness rules and packaging.
 
 | phase | state |
 |---|---|
-| P0 | done, except the opt-in slow render fingerprint (moves to P3, where the null test needs it) |
+| P0 | done; the slow render fingerprint landed with P3 (`tests/fingerprints/skyport-97.json`) |
 | P1 | done: `bountiful.core` (midi, dsp, instruments, ir), `pyproject.toml`; 75 of 76 local songs round-trip byte for byte through the IR, and the remaining one (kosmodrom) keeps every note and tick |
 | renderer | `renderer/` is Bountiful's own (2026-12-16): no sync from intelligent-jungle, config `engine` ignored |
 | P2 | done: `bountiful.composers` with the seeded composer; Skyport `--ir`; tests/test_composers.py |
-| P3–P9 | open |
+| P3 | done: `bountiful.pipeline` (mix, master), loudness profiles, opt-in gain staging; Skyport renders byte-identical through it |
+| P4–P9 | open |
 
 ## Phases
 
@@ -116,3 +117,11 @@ loudness rules and packaging.
 - 2026-12-16: the DAW reads MIDI with `core.midi.read` (the singles' bank select CC0 = 128 made mido refuse them), and
   Save rewrites only the notes of a loaded file, keeping channels, programs, banks and controllers
   (`tests/test_daw_model.py`).
+- 2026-12-16: loudness targets are named profiles (`streaming -14`, `club -11`, `loud -10`, `skyport -11`) in
+  `pipeline.master`. A song's own `master.target_lufs` wins; an unknown profile name is an error, never a fallback.
+- 2026-12-16: gain staging is opt-in per song (`[mix] gain_stage_lufs` in instruments.toml, `mix.gain_stage_lufs` in
+  the IR). `render_midi` levels each non-drum stem before its effects, so `gain_db` and `stem_trim_db` still apply.
+  Songs without the field render exactly as before.
+- 2026-12-16: Skyport mixes and masters through `bountiful.pipeline`. A null test rendered all 23 stems, the master,
+  the MIDI and the mp3 byte-identical to the previous code. `skyport.py --out DIR` renders into a scratch folder so
+  checks never overwrite `tracks/`.

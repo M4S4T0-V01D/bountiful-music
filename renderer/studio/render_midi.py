@@ -18,6 +18,8 @@ Drum tracks have map / sounds / stems tables (a sound: samples, synth, or py = {
 Sends: room, plate, echo, spring (or your own [sends.x] of type reverb / delay / spring). `variants` (default 6 for
 pyvoice, else 1): how many takes of an identical note are synthesised, so drift and noise differ between repeats.
 Bar-based [[automation]]: lowpass sweeps and gain moves.
+Gain staging (opt-in): [mix] gain_stage_lufs = -20 levels every rendered instrument to that loudness before its
+gain_db and effects, so LMMS, native and engine sounds start level. Without it a render is unchanged.
 
 Output lines starting with "PROGRESS i/n" are read by the GUI.
 """
@@ -273,6 +275,15 @@ def render_lmms(jobs: dict, bpm, n, t0, log) -> dict[str, np.ndarray]:
             continue
         out[k] = (x * (0.1 / level)).astype(np.float32)       # -> -20 dBFS while playing
     return {k: v for k, v in out.items() if np.abs(v).max() > 0}
+
+
+def gain_stage(x: np.ndarray, lufs: float) -> np.ndarray:
+    """x levelled to an integrated loudness ([mix] gain_stage_lufs); silence and sub-400 ms audio are left alone"""
+    if len(x) < int(0.4 * SR):
+        return x
+    import pyloudnorm as pyln
+    have = pyln.Meter(SR).integrated_loudness(x.astype(np.float64))
+    return (x * fx.db(lufs - have)).astype(np.float32) if np.isfinite(have) else x
 
 
 DEFAULT_FALLBACK = {"kind": "pad", "preset": "pad-night.json"}
@@ -598,6 +609,8 @@ def render(midi: Path, cfg: dict, base: Path, out_dir: Path, stem_dir: Path | No
                 x = render_engine(by[k], {**fb, "transpose": c.get("transpose", 0)}, dirs, n, np.random.default_rng(cfg.get("seed", 1)), t0)
         else:
             x = render_engine(by[k], c, dirs, n, np.random.default_rng(cfg.get("seed", 1) + sum(map(ord, k))), t0)
+        if cfg.get("mix", {}).get("gain_stage_lufs") is not None:
+            x = gain_stage(x, cfg["mix"]["gain_stage_lufs"])
         stem = c.get("stem", k)
         y = process(k, x, c, auto, bpm, n, t0, sends, kick_times)
         stems[stem] = stems[stem] + y if stem in stems else y

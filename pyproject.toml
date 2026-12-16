@@ -34,7 +34,7 @@ app = [
 ]
 
 [tool.setuptools]
-packages = ["bountiful.core"]
+packages = ["bountiful.core", "bountiful.pipeline"]
 
 [tool.setuptools_scm]
 # versions come from the vX.Y.Z tags, as in scripts/bundle.py

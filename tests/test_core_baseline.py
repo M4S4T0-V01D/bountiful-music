@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bountiful"))
 
 from core import dsp, instruments, midi  # noqa: E402
+from pipeline import mix as pmix  # noqa: E402
 
 SKYPORT = "skyport"
 # the singles with a 5-field STEMS (program, bank, channel, reverb, gain) and a FORM-driven tempo track
@@ -84,7 +85,7 @@ def test_dsp_matches_both_families():
     times_beats = [0.0, 1.0, 1.25, 3.5, 3.9]
     pts = [(0, 0), (0.05, 1), (1.2, 0.4), (2.0, 0)]
     spb = 0.5
-    sky = extract(ROOT / "bountiful" / f"{SKYPORT}.py", HELPERS, {"SR": SR, "N": n})
+    sky = extract(ROOT / "bountiful" / f"{SKYPORT}.py", HELPERS, {"SR": SR, "N": n, "pmix": pmix})
     for kind, f in (("lowpass", 3000), ("highpass", 200), ("bandpass", [2000, 5500])):
         assert np.array_equal(sky["filt"](x, kind, f), dsp.filt(x, kind, f, SR)), kind
         assert np.array_equal(sky["filt"](x, kind, f, 4), dsp.filt(x, kind, f, SR, 4)), kind
