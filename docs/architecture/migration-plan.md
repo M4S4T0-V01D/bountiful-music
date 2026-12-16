@@ -33,7 +33,8 @@ loudness rules and packaging.
 | renderer | `renderer/` is Bountiful's own (2026-12-16): no sync from intelligent-jungle, config `engine` ignored |
 | P2 | done: `bountiful.composers` with the seeded composer; Skyport `--ir`; tests/test_composers.py |
 | P3 | done: `bountiful.pipeline` (mix, master), loudness profiles, opt-in gain staging; Skyport renders byte-identical through it |
-| P4–P9 | open |
+| P4 | done: `abundant` and `electronium` composers (genre id / Electronium style; seed / Bounty); both give MIDI byte-identical to their legacy paths (tests/test_composers.py) |
+| P5–P9 | open |
 
 ## Phases
 
@@ -125,3 +126,9 @@ loudness rules and packaging.
 - 2026-12-16: Skyport mixes and masters through `bountiful.pipeline`. A null test rendered all 23 stems, the master,
   the MIDI and the mp3 byte-identical to the previous code. `skyport.py --out DIR` renders into a scratch folder so
   checks never overwrite `tracks/`.
+- 2026-12-16: the Abundant and Electronium composers run their legacy code in-process (`composers/_legacy.py` puts
+  the flat modules on `sys.path` until P7) into a temporary folder and return it as IR; nothing is written under
+  `tracks/`. What the folder held beyond the IR is kept in `extra`: the composer's raw `.am.json` (for pin/reroll),
+  `electronium.toml`, `checks.json`, `notes.txt`. Abundant with no seed draws one and records it in `origin.seed`;
+  Electronium with no seed uses the CLI's Bounty 1969. Electronium keeps its novelty guard (which reads the library);
+  `novelty_max=1.0` makes a result independent of it.

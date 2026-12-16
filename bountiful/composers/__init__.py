@@ -59,4 +59,4 @@ def available() -> dict[str, Composer]:
 
 def _load_builtin() -> None:
     # imported on first use, so importing the package stays cheap
-    from . import seeded  # noqa: F401
+    from . import abundant, electronium, seeded  # noqa: F401
