@@ -27,6 +27,11 @@ HELPERS = {"vlq", "chunk", "smf", "tempo_track", "stem_track", "db", "sos", "fil
 SR, PPQ = 44100, 480
 
 
+def script(name: str) -> Path:
+    """a script's source: the one-off songs live in catalog/, the ones the product still uses in bountiful/"""
+    return next(p for p in (ROOT / "catalog" / f"{name}.py", ROOT / "bountiful" / f"{name}.py") if p.exists())
+
+
 def extract(path: Path, names: set[str], env: dict) -> dict:
     """the named top-level functions of a file, defined in a namespace holding env"""
     src = path.read_text()
@@ -69,7 +74,7 @@ def test_midi_writers_match_every_script():
     starts = [0.0, 4.0, 8.0, 11.0, 14.0]
     meters = [(s, m) for s, (_s, m, _c, _i) in zip(starts, form)]
     for name in SINGLES:
-        ns = extract(ROOT / "bountiful" / f"{name}.py", HELPERS,
+        ns = extract(script(name), HELPERS,
                      {"BPM": 84, "PPQ": PPQ, "FORM": form, "BAR_START": starts,
                       "STEMS": {"keys": (4, 8, 2, 50, 1.0)}, "NOTES": {"keys": notes}, "CTRL": {"keys": sky_ctrl}})
         old = ns["smf"]([ns["tempo_track"](), ns["stem_track"]("keys")])
@@ -97,7 +102,7 @@ def test_dsp_matches_both_families():
         assert np.array_equal(sky["duck"](secs, depth, rel)[:, 0],
                               dsp.duck(secs, n, SR, depth, int(rel * 3 * SR), rel * SR)), (depth, rel)
     for name in ("sonora", "window_frost"):
-        ns = extract(ROOT / "bountiful" / f"{name}.py", HELPERS, {"SR": SR, "SPB": spb})
+        ns = extract(script(name), HELPERS, {"SR": SR, "SPB": spb})
         for kind, f in (("lowpass", 3000), ("highpass", 200)):
             assert np.array_equal(ns["filt"](x, kind, f), dsp.filt(x, kind, f, SR, zero_phase=True)), (name, kind)
         assert ns["true_peak_db"](x) == dsp.true_peak_db(x)

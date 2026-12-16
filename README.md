@@ -129,7 +129,7 @@ $PY bountiful/build.py produce --genre italo-disco-84 --song songs/... --bounty 
 ```
 
 Demo: `tracks/bounty-1969` (Electronium '69, Bounty 1969).
-Pixel-tracker single: `tracks/clockwork-copper`, built by `bountiful/pixel_electronium.py [--bounty WORD]`: a 'Put on the Pixel'
+Pixel-tracker single: `tracks/clockwork-copper`, built by `catalog/pixel_electronium.py [--bounty WORD]`: a 'Put on the Pixel'
 style chip DnB tune played by five Electronium channels on their own tone generators (lead on three chosen themes, sidekick,
 bassline sequencer, 5-cell ostinato, counter line) with recorder moves, plus the drum lanes the grid doesn't have
 (in a grid song, any drum layer missing from the grid is looked up in the Electronium's `drums` table).
@@ -160,6 +160,7 @@ Tests: `$PY tests/test_electronium.py` (Electronium, credits, friends), `$PY tes
   - `skyport.py`: Skyport '97, and the seeded song maker built on it: `--seed N` makes a new song with the same band, arrangement and mix, but its own key, tempo, swing, form, chords, tunes, patterns and sounds (`--title` names it, `--lmms` plays it with LMMS sounds, `--dry` prints the plan and writes no audio). Without a seed it's Skyport '97 note for note
   - `gamemusic.py`: game-music export: loops, intensity states, layers, stingers, Godot/Unity players ([docs/game-music.md](docs/game-music.md))
   - `daw/`: the PySide6 app (`daw/start.py`: the Start page, `daw/gamemusic.py`: the Game music tab, `daw/lab.py`: the Sound lab tab, `daw/observatory.py`: the Ideas and history tab, `daw/sounds.py`: the LMMS sounds tab)
+- `catalog/`: the scripts that made individual songs, albums and their tools (singles, EPs, the pixel family, drum machines, melody metrics). They are not part of the app; the old `bountiful/<name>.py` paths still run and import them. The ones the app or a record still uses (`window_frost.py`, `moss_radio.py`, `orange_mound.py`, `tr808_voice.py`, `iowa_lead.py`, the Mezzanine albums, `jungle174.py`, `break_maker.py`) stay in `bountiful/`
 - `genres/`: presets and drum kits
 - `songs/`: composed skeletons. `tracks/`: produced tracks. `synthesis/demos/`: the Lab's demos.
 - `tools/`: the first-generation scripts (am2mid, analyze, tells, arrange) that made Downtown Protocol and Kosmodrom

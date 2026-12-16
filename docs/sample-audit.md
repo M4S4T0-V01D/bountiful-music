@@ -7,8 +7,8 @@ This is a working list, not legal advice. Audited 2026-11-18.
 |---|---|---|---|
 | `samples/sf2/GeneralUser-GS.sf2` | 31 MB | GeneralUser GS v2.0.3, licence in `samples/sf2/LICENSE.txt` | **Yes.** Free to use and redistribute in software, music made with it can be sold. The author says some samples came from other free banks of unknown origin, so keep the licence file next to it |
 | `samples/iowa/` | 2.2 GB | University of Iowa Musical Instrument Samples, "free to use in any project" (`samples/iowa/README.md`) | **Yes.** Ship the cut notes (`alto/ trumpet/ vibes/ flute/ piano/`), not `raw/` (1.5 GB), and credit the University of Iowa EMS |
-| `samples/drummachines/` | 5 MB | Rendered from LMMS's DrumSynth `.ds` patches (`bountiful/drum_machines.py`) | **Yes**, they are synthesised from patch data that ships with LMMS (GPL-2). Credit LMMS |
-| `samples/pixel/` | 5 MB | Synthesised by `bountiful/pixel_kits.py` | **Yes**, our own |
+| `samples/drummachines/` | 5 MB | Rendered from LMMS's DrumSynth `.ds` patches (`catalog/drum_machines.py`) | **Yes**, they are synthesised from patch data that ships with LMMS (GPL-2). Credit LMMS |
+| `samples/pixel/` | 5 MB | Synthesised by `catalog/pixel_kits.py` | **Yes**, our own |
 | `samples/breaks/clizzy/` | 38 MB | The C-Lizzy break: our own performance on LMMS sounds (`samples/breaks/clizzy/README.md`) | **Yes**, our own |
 | `samples/breaks/haze174/` | 7 MB | The synthetic break (`jungle174.py --synthetic-break`) | **Yes**, our own |
 | `samples/breaks/velvet162/` | 0.5 MB | Generated hat takes for `jungle_soul.py` | **Yes**, our own |

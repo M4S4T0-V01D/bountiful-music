@@ -34,7 +34,8 @@ loudness rules and packaging.
 | P2 | done: `bountiful.composers` with the seeded composer; Skyport `--ir`; tests/test_composers.py |
 | P3 | done: `bountiful.pipeline` (mix, master), loudness profiles, opt-in gain staging; Skyport renders byte-identical through it |
 | P4 | done: `abundant` and `electronium` composers (genre id / Electronium style; seed / Bounty); both give MIDI byte-identical to their legacy paths (tests/test_composers.py) |
-| P5–P9 | open |
+| P5 | done: 32 one-off song, album and tool scripts in `catalog/`, stubs at their old paths (tests/test_catalog.py) |
+| P6–P9 | open |
 
 ## Phases
 
@@ -132,3 +133,12 @@ loudness rules and packaging.
   `electronium.toml`, `checks.json`, `notes.txt`. Abundant with no seed draws one and records it in `origin.seed`;
   Electronium with no seed uses the CLI's Bounty 1969. Electronium keeps its novelty guard (which reads the library);
   `novelty_max=1.0` makes a result independent of it.
+- 2026-12-16: P5 moves the scripts without rendering them. They have no dry mode and write straight into `tracks/`,
+  so a before/after render would overwrite songs. The proof is static: each moved file differs from its original
+  by exactly a three-line prelude that puts `bountiful/` on `sys.path`. `catalog/` is top level, so
+  `Path(__file__).parent.parent` still resolves to the repository root. tests/test_catalog.py checks that every
+  script imports from its new place, that the old `bountiful/<name>.py` stub gives the moved module as an import
+  and runs it as a script, and that a read-only tool prints the same output both ways. Scripts the app or a
+  record still imports stay in `bountiful/`: window_frost, moss_radio, orange_mound, tr808_voice, iowa_lead,
+  album_mezzanine(_v2), house_song, jungle174 and break_maker. Folding their duplicated helpers into `core` is
+  deferred until they can be rendered into a scratch folder.

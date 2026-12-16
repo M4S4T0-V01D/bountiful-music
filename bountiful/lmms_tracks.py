@@ -251,7 +251,7 @@ intelligent-jungle renderer. {spec.get('blurb', '')}
 Loops, arrangement and the composer-tell measurements are in `notes.txt`. Checks on the test render: {', '.join(changes)}.
 Master: {a_['integrated_lufs']} LUFS, true peak {a_['true_peak_dbtp_approx']} dBTP.
 
-Rebuild: `{spec.get('rebuild', 'bountiful/darkwave_ep.py ' + slug)}` (from the project folder, with the intelligent-jungle Python).
+Rebuild: `{spec.get('rebuild', 'catalog/darkwave_ep.py ' + slug)}` (from the project folder, with the intelligent-jungle Python).
 """)
     log(f"   done: {track} ({'ok' if code == 0 else 'render exit ' + str(code)}), {a_['integrated_lufs']} LUFS, mmp {n} tracks")
     return track
