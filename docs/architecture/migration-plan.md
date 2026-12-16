@@ -30,6 +30,7 @@ loudness rules and packaging.
 |---|---|
 | P0 | done, except the opt-in slow render fingerprint (moves to P3, where the null test needs it) |
 | P1 | done: `bountiful.core` (midi, dsp, instruments, ir), `pyproject.toml`; 75 of 76 local songs round-trip byte for byte through the IR, and the remaining one (kosmodrom) keeps every note and tick |
+| renderer | `renderer/` is Bountiful's own (2026-12-16): no sync from intelligent-jungle, config `engine` ignored |
 | P2 | done: `bountiful.composers` with the seeded composer; Skyport `--ir`; tests/test_composers.py |
 | P3–P9 | open |
 
@@ -49,8 +50,9 @@ loudness rules and packaging.
 - `bountiful/core/`: pure functions with no module globals. Sample rate, PPQ and similar values are passed in.
   - `core.midi`: an SMF writer that is byte-compatible with the script writers.
   - `core.dsp`: db, filt, env, duck, true peak, loudness and level.
-  - `core.instruments`: a copy of midi_studio's `to_toml`. `renderer/studio/midi_studio.py` is overwritten by
-    `scripts/sync-renderer.sh`, so it is not edited; `test_core_baseline` keeps the two outputs equal.
+  - `core.instruments`: a copy of midi_studio's `to_toml`; `test_core_baseline` keeps the two outputs equal. (It was
+    a copy because `scripts/sync-renderer.sh` overwrote `renderer/`. Since `renderer/` became Bountiful's own,
+    midi_studio may delegate to it.)
 - `core.ir` (`bountiful/core/ir.py`): Song IR v1. It lives inside `core` so it can import `core.midi` relatively under
   both the flat and the package import. A versioned JSON document holding meta, timing, sections, parts (notes and
   controllers in integer ticks), non-MIDI layers, instrument assignment, mix and master. It also provides `to_midi`
@@ -107,8 +109,10 @@ loudness rules and packaging.
 
 - CI runs the new tests. Changelog, version bump, then tag and push once the owner approves.
 
-## Open decisions
+## Decisions
 
-- Should `renderer/` become the source of truth, with intelligent-jungle syncing from it? Today it is the other way
-  round.
-- The five unpushed commits since v0.3.0.
+- 2026-12-16: `renderer/` is Bountiful's own renderer and the only source of truth. intelligent-jungle no longer
+  feeds it.
+- 2026-12-16: the DAW reads MIDI with `core.midi.read` (the singles' bank select CC0 = 128 made mido refuse them), and
+  Save rewrites only the notes of a loaded file, keeping channels, programs, banks and controllers
+  (`tests/test_daw_model.py`).
