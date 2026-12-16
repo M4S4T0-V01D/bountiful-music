@@ -4,9 +4,10 @@ touches them.
 
   ~/.config/bountiful/config.toml   (Windows: %APPDATA%\\Bountiful, macOS: ~/Library/Application Support/Bountiful)
     data   = "~/Documents/Projects/bountiful-music"     # the music (default: the repo itself when run from source)
-    engine = "~/Documents/Projects/intelligent-jungle"  # the renderer (default: the copy in renderer/)
-Environment variables BOUNTIFUL_DATA and BOUNTIFUL_ENGINE override the file. PY runs the renderer: the engine's own
-.venv when it has one, else the Python running the app.
+The environment variable BOUNTIFUL_DATA overrides the file. The renderer is Bountiful's own, in renderer/;
+BOUNTIFUL_ENGINE points at another copy for development. An `engine` key in older config files is ignored (with a
+warning), because it named the intelligent-jungle project the renderer used to be copied from. PY runs the
+renderer: the engine's own .venv when it has one, else the Python running the app.
 """
 from __future__ import annotations
 
@@ -53,10 +54,15 @@ BUNDLED = CODE / "renderer"
 
 
 def _engine() -> Path:
-    c = config()
-    for cand in (os.environ.get("BOUNTIFUL_ENGINE"), c.get("engine"), BUNDLED):
-        if cand and (_p(cand) / "studio" / "render_midi.py").exists():
-            return _p(cand)
+    old = config().get("engine")
+    if old and _p(old).resolve() != BUNDLED.resolve():
+        print(f"bountiful: ignoring engine = {old!r} in {CONFIG_FILE}: the renderer is Bountiful's own "
+              f"({BUNDLED}); set BOUNTIFUL_ENGINE to use another copy", file=sys.stderr)
+    dev = os.environ.get("BOUNTIFUL_ENGINE")
+    if dev:
+        if not (_p(dev) / "studio" / "render_midi.py").exists():
+            raise SystemExit(f"BOUNTIFUL_ENGINE={dev} has no studio/render_midi.py")
+        return _p(dev)
     return BUNDLED
 
 

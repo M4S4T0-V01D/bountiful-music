@@ -38,6 +38,8 @@ These are the most-imported modules, and they form the real core:
 `paths.ENGINE` picks the renderer at run time. It reads `engine = …` from `~/.config/bountiful/config.toml`, or else
 uses the bundled `renderer/`. On the development machine it points at the separate `intelligent-jungle` checkout,
 while `renderer/` is a copy synced by `scripts/sync-renderer.sh`. **The renderer therefore has two sources of truth.**
+*Resolved 2026-12-16: `renderer/` is the only source of truth; the config key is ignored and the sync script is
+gone.*
 
 External packages: numpy, scipy, soundfile, pyloudnorm, mido, mutagen, sounddevice, PySide6, py_mini_racer (Abundant's
 JS composer), PIL and matplotlib (analysis scripts only). External programs called through subprocess: fluidsynth,
