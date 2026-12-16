@@ -392,8 +392,6 @@ class LabPanel(QWidget):
     def to_song(self):
         """Write the tracks as instruments.toml tables, ready to paste into (or merge with) a song's instruments.toml."""
         self._sync()
-        import sys
-        sys.path.insert(0, str(paths.ENGINE / "studio"))
         from core.instruments import to_toml
         f, _ = QFileDialog.getSaveFileName(self, "Tracks for a song", str(projects_dir() / f"{self.proj['name']}.instruments.toml"),
                                            "TOML (*.toml)")

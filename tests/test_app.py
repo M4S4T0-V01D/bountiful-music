@@ -123,6 +123,12 @@ def test_window_smoke():
     assert r.returncode == 0 and "smoke ok" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
 
 
+def test_python_m_bountiful_starts_the_window():
+    r = subprocess.run([sys.executable, "-m", "bountiful", "--smoke"], capture_output=True, text=True, timeout=180,
+                       cwd=ROOT, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert r.returncode == 0 and "smoke ok" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+
+
 def test_the_app_never_needs_tkinter():
     # nothing the app ships imports tkinter or the Tk MIDI Studio; only the old Tk front end (app.py) does
     import ast

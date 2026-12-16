@@ -30,6 +30,15 @@ def test_core_imports_as_package_and_flat():
     subprocess.run([sys.executable, "-I", "-c", code.format(root=str(ROOT))], check=True)
 
 
+def test_synthesis_is_always_the_package():
+    # the repository root holds a synthesis/ data folder (the Lab's demos); the app puts the root on sys.path ahead
+    # of bountiful/, and the regular package must still win over that namespace folder
+    code = (f"import sys; sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'bountiful')!r}]\n"
+            "import synthesis; print(synthesis.__file__)\n")
+    out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.strip() == str(ROOT / "bountiful" / "synthesis" / "__init__.py"), out
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

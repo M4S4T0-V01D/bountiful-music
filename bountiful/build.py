@@ -409,7 +409,6 @@ def produce(song: Path, g: dict, title: str | None = None, out: Path | None = No
         perform_electronium(machine, s2, timeline, parts)
     mid = out / f"{name}.mid"
     write_midi(mid, title, g["bpm"], parts, drums)
-    sys.path.insert(0, str(ENGINE / "studio"))
     from core.instruments import to_toml
     (out / "instruments.toml").write_text(to_toml(instrument_map(g, title, name, seed)))
     # notes

@@ -520,10 +520,6 @@ def render(track: Path, cfg: dict, passages, tag: str, log=print) -> list[dict]:
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
-    sys_path = str(B.ENGINE / "studio")
-    import sys
-    if sys_path not in sys.path:
-        sys.path.insert(0, sys_path)
     from core.instruments import to_toml
     c = dict(copy.deepcopy(cfg), base_dir=str(track))
     (work / "instruments.toml").write_text(to_toml(c))
@@ -565,12 +561,6 @@ def _save_version(track) -> int:
 
 
 def _write(track, cfg):
-    import sys
-
-    import build as B
-    sp = str(B.ENGINE / "studio")
-    if sp not in sys.path:
-        sys.path.insert(0, sp)
     from core.instruments import to_toml
     (track / "instruments.toml").write_text(to_toml(cfg))
 

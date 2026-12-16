@@ -36,7 +36,8 @@ loudness rules and packaging.
 | P4 | done: `abundant` and `electronium` composers (genre id / Electronium style; seed / Bounty); both give MIDI byte-identical to their legacy paths (tests/test_composers.py) |
 | P5 | done: 32 one-off song, album and tool scripts in `catalog/`, stubs at their old paths (tests/test_catalog.py) |
 | P6 | done: the app writes instruments.toml with `core.instruments.to_toml`; nothing it ships imports tkinter (tests/test_app.py) |
-| P7–P9 | open |
+| P7 | done, narrowed (see Decisions): dead `sys.path` edits removed, `python -m bountiful`, the `synthesis` name guarded by a test |
+| P8–P9 | open |
 
 ## Phases
 
@@ -149,3 +150,15 @@ loudness rules and packaging.
   the same bytes for every library song (test_core_baseline). If a Python has no Tk, the menu item says so
   instead of starting a process that would fail. tests/test_app.py runs the window with tkinter made
   unimportable. `bountiful/app.py`, the old Tk front end, is still there for anyone who launches it.
+- 2026-12-16: P7 is narrower than planned. Done: the seven function-local `sys.path` inserts that only served
+  `midi_studio.to_toml` are gone; every module that imports `render_midi` still reaches it (checked per module).
+  `python -m bountiful` starts the app, and `daw/main.py` stays the launcher's entry point. Not done:
+  - Converting every flat import to `bountiful.*`. It would touch nearly every module and break every documented
+    `python bountiful/<name>.py` command and the DAW's script subprocesses, and users would get nothing new.
+    What remains is mostly each module making its own folder importable, which is harmless. `composers/_legacy.py`
+    stays the one bridge from the package to the flat modules.
+  - Renaming the top-level `synthesis/` folder. It is the dev data folder (`paths.DATA / "synthesis"`: Lab
+    projects, presets, demos), so a rename would mean migrating user data. There is no actual clash: it has no
+    `__init__.py`, so the regular package `bountiful/synthesis` always wins, and tests/test_packaging.py checks that.
+  - A `.pth` file for the bundles. Their launcher runs `daw/main.py`, which sets the paths itself.
+  - Adding `bountiful.composers` to the pyproject packages. It needs the flat modules, which are not packaged.

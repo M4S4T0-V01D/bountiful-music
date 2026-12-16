@@ -218,7 +218,6 @@ def export(dna: dict, out: Path | None = None, song: dict | None = None, network
     out = out or DATA / "tracks" / name
     out.mkdir(parents=True, exist_ok=True)
     B.write_midi(out / f"{name}.mid", title, song["bpm"], {**{k: [] for k in B.PART_ORDER}, **song["parts"]}, song["drums"])
-    sys.path.insert(0, str(B.ENGINE / "studio"))
     from core.instruments import to_toml
     g = ES.genre_for(pl, perf["patch"])
     imap = B.instrument_map(g, title, name, EL.bounty_int(dna["origin"]["bounty"]) % 100000)

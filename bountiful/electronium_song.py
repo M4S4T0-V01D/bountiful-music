@@ -362,7 +362,6 @@ def song(bounty, key=None, bpm=None, length="normal", reharm=0.25, brief="", tit
     g = genre_for(pl, p)
     mid = out / f"{name}.mid"
     B.write_midi(mid, title, pl["bpm"], perf["parts"], perf["drums"])
-    sys.path.insert(0, str(B.ENGINE / "studio"))
     from core.instruments import to_toml
     (out / "instruments.toml").write_text(to_toml(B.instrument_map(g, title, name, EL.bounty_int(bounty) % 100000)))
     if sounds:
