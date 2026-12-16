@@ -29,6 +29,9 @@ import os
 from pathlib import Path
 
 from synthesis.engine_api import BLOCK, SR, Engine, Param, beat_events, note_events  # noqa: F401
+# load the engines subpackage before engines() is defined: the first import of synthesis.engines.<id> from anywhere
+# (build.genres imports breakforge) would otherwise rebind the name engines to the subpackage
+import synthesis.engines  # noqa: E402,F401
 
 ENGINES = ("ghost", "gravity", "weather", "breakforge", "phase_garden", "prismatic", "echo", "oracle", "material",
            "fractal", "terrain")

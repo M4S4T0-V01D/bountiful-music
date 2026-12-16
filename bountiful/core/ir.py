@@ -251,6 +251,41 @@ def from_track_folder(folder: Path | str) -> dict:
     return song
 
 
+def to_track_folder(song: dict, folder: Path | str, instruments_toml: bool = True) -> Path:
+    """Write a song as a track folder the DAW and the renderer open: song.json (the song itself), the MIDI (named
+    origin.midi when the composer gave one), instruments.toml, source.json (title, origin, sections), mixer.json
+    and notes.txt. The folder must be new or empty: nothing is ever overwritten.
+    instruments_toml=False keeps the instruments in song.json only, for songs whose composer renders them itself
+    (their instruments are not a render_midi configuration)."""
+    from .instruments import to_toml
+    check(song)
+    folder = Path(folder)
+    if folder.exists() and any(folder.iterdir()):
+        raise FileExistsError(f"{folder} is not empty; a song is never written over another")
+    folder.mkdir(parents=True, exist_ok=True)
+    mid = song["origin"].get("midi") or f"{folder.name}.mid"
+    if Path(mid).name != mid or not mid.endswith(".mid"):
+        raise ValueError(f"origin.midi must be a plain .mid file name, not {mid!r}")
+    (folder / mid).write_bytes(to_midi(song))
+    if instruments_toml and song.get("instruments") is not None:
+        (folder / "instruments.toml").write_text(to_toml(song["instruments"]))
+    extra = song.get("extra") or {}
+    source = dict(extra.get("source") or {})
+    source.setdefault("title", song["meta"].get("title") or folder.name)
+    for k in ("composer", "style", "seed"):
+        if song["origin"].get(k) is not None:
+            source.setdefault(k, song["origin"][k])
+    if song["sections"]:
+        source.setdefault("sections", song["sections"])
+    (folder / "source.json").write_text(json.dumps(source, indent=1))
+    if extra.get("mixer") is not None:
+        (folder / "mixer.json").write_text(json.dumps(extra["mixer"], indent=1))
+    if isinstance(extra.get("notes"), str):
+        (folder / "notes.txt").write_text(extra["notes"])
+    save(song, folder / "song.json")
+    return folder
+
+
 # --- versions, checks, files ---------------------------------------------------------------------------------
 
 def migrate(doc: dict) -> dict:

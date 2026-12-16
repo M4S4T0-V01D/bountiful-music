@@ -26,7 +26,10 @@ import paths  # noqa: E402
 import updater  # noqa: E402
 
 from bountiful.daw import audio as A  # noqa: E402
+from bountiful.daw import compose as CP  # noqa: E402
+from bountiful.daw import create as CR  # noqa: E402
 from bountiful.daw import gamemusic as GP  # noqa: E402
+from bountiful.daw.history import History  # noqa: E402
 from bountiful.daw import start as SP  # noqa: E402
 from bountiful.daw import lab as L  # noqa: E402
 from bountiful.daw import model as M  # noqa: E402
@@ -90,6 +93,9 @@ def TABS(win) -> list[tuple[QWidget, str, str]]:
         (win.start, "Start", "the main things to do, and your recent tracks"),
         (win.arr, "Arrange", "the open song: its parts bar by bar, and a piano roll to edit the notes"),
         (win.mixer, "Mixer", "levels, panning, mute and solo for the open song's rendered parts"),
+        (helped(win.compose, "Compose a new song with any composer: pick its style and a seed (the same seed always "
+                             "gives the same song), then preview, render and export it."),
+         "Compose", "a new song from any composer, style and seed"),
         (helped(win.song, "Write a whole song from a Bounty. Make it from the rules alone, or type a brief in your "
                           "own words (\"a restless break, a huge ending\") and see what it changes before you make it."),
          "New song", "a whole song from a Bounty, with key, tempo and a brief in your own words"),
@@ -132,6 +138,8 @@ class Window(QMainWindow):
         self.roll = V.PianoRoll()
         self.mixer = V.Mixer()
         self.song = P.SongPanel(self)
+        self.compose = CP.ComposePanel(self)
+        self.history = History()
         self.livep = P.LivePanel(self)
         self.day = P.DayPanel(self)
         self.lab = L.LabPanel(self)
@@ -280,7 +288,12 @@ class Window(QMainWindow):
         self._act(f, "Show track folder", lambda: self.track and QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.track.folder))))
         self._act(f, "Show music folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.DATA))))
         f.addSeparator()
+        self._act(f, "Export song (Song IR) …", self.export_song)
+        f.addSeparator()
         self._act(f, "Quit", self.close, QKeySequence.Quit)
+        e = mb.addMenu("&Edit")
+        self.a_undo = self._act(e, "Undo note edit", self.undo, QKeySequence.Undo)
+        self.a_redo = self._act(e, "Redo note edit", self.redo, QKeySequence.Redo)
         t = mb.addMenu("&Track")
         self._act(t, "Play / pause", self.toggle_play, "Space")
         self._act(t, "To the start", lambda: self.seek_beat(0), "Home")
@@ -372,6 +385,7 @@ class Window(QMainWindow):
         self.track = tr
         self.arrange.set_track(tr)
         self.roll.set_part(tr, None)
+        self._reset_history()
         self.notes.setPlainText(tr.notes_text())
         self.title_label.setText(f"  {tr.title}  ·  {tr.bpm:g} bpm  ·  {tr.bars} bars")
         self.setWindowTitle(f"{tr.title} — Bountiful")
@@ -457,11 +471,47 @@ class Window(QMainWindow):
         self.arrange.update()
         if self.track:
             self.setWindowTitle(f"*{self.track.title} — Bountiful")
+            try:
+                self.history.record(self.track.snapshot())
+            except Exception as e:                       # an edit is never lost because undo couldn't keep it
+                self.log(f"undo can't keep this edit: {e}")
+
+    def _reset_history(self):
+        try:
+            self.history.reset(self.track.snapshot() if self.track else None)
+        except Exception as e:
+            self.history.reset(None)
+            self.log(f"undo is off for {self.track.name}: {e}")
+
+    def _step(self, snap):
+        if snap is None or not self.track:
+            return
+        tr = self.track
+        tr.restore(snap)
+        tr.dirty = not self.history.at_saved
+        self.arrange.set_track(tr)
+        self.roll.set_part(tr, self.roll.part if self.roll.part in tr.parts else None)
+        self.setWindowTitle(f"{'*' if tr.dirty else ''}{tr.title} — Bountiful")
+
+    def undo(self):
+        self._step(self.history.undo())
+
+    def redo(self):
+        self._step(self.history.redo())
+
+    def export_song(self):
+        if not self._need_track():
+            return
+        tr = self.track
+        out = CR.export(tr.folder, tr.snapshot())
+        self.log(f"exported {out}")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out.parent)))
 
     def save_midi(self):
         if not self.track:
             return
         mid = self.track.save_midi()
+        self.history.mark_saved()
         self.setWindowTitle(f"{self.track.title} — Bountiful")
         self.log(f"saved {mid}; render to hear the edits")
 
@@ -481,7 +531,7 @@ class Window(QMainWindow):
             self.player.set_source(None)
             self.now_playing = None
         self.log(f"rendering {tr.name} …")
-        self.jobs.run(f"rendering {tr.name}", lambda: B.render(tr.folder, log=self.jobs.log),
+        self.jobs.run(f"rendering {tr.name}", lambda: CR.render(tr.folder, log=self.jobs.log),
                       lambda rc: (self.log(f"render finished ({'ok' if rc == 0 else f'exit {rc}'})"), self.open_track(tr.folder)))
 
     def preview(self):
@@ -497,7 +547,7 @@ class Window(QMainWindow):
                 import soundfile as sf
                 x, sr = sf.read(str(p), dtype="float32")
                 self.play_array(x, f"preview of bars {bars}", sr)
-        self.jobs.run(f"previewing bars {bars}", lambda: B.render(tr.folder, bars=bars, log=self.jobs.log), done)
+        self.jobs.run(f"previewing bars {bars}", lambda: CR.render(tr.folder, bars=bars, log=self.jobs.log), done)
 
     def bounce(self):
         if not self.src or not hasattr(self.src, "bounce"):
@@ -623,8 +673,23 @@ def smoke(win: Window, app: QApplication) -> int:
             win.roll._changed()
             if len(win.track.parts[lane]) != n0 + 1:
                 problems.append("piano roll edit")
-            win.track.parts[lane].pop()
+            win.undo()
+            if len(win.track.parts[lane]) != n0 or win.track.dirty:
+                problems.append("undo")
+            win.redo()
+            if len(win.track.parts[lane]) != n0 + 1 or not win.track.dirty:
+                problems.append("redo")
+            win.undo()
             win.track.dirty = False
+    # the Compose tab lists every composer's styles; the seeded makers master their own songs
+    cp = win.compose
+    cp.composer.setCurrentText("seeded")
+    if cp.style.count() < 1 or cp.loud.isEnabled() or cp.options()["profile"] is not None:
+        problems.append("compose: seeded")
+    cp.composer.setCurrentText("abundant")
+    cp.loud.setCurrentIndex(1)
+    if cp.style.count() < 1 or not cp.loud.isEnabled() or cp.options()["profile"] != "streaming":
+        problems.append("compose: abundant")
     for i in range(win.tabs.count()):
         win.tabs.setCurrentIndex(i)
         app.processEvents()

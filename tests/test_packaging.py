@@ -39,6 +39,15 @@ def test_synthesis_is_always_the_package():
     assert out.strip() == str(ROOT / "bountiful" / "synthesis" / "__init__.py"), out
 
 
+def test_engines_stays_a_function_after_an_engine_is_imported():
+    # build.genres imports synthesis.engines.breakforge; that must not turn synthesis.engines into the subpackage
+    code = (f"import sys; sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'bountiful')!r}]\n"
+            "import synthesis as S\n"
+            "from synthesis.engines import breakforge\n"
+            "assert callable(S.engines) and len(S.engines()) == 11, S.engines\n")
+    subprocess.run([sys.executable, "-I", "-c", code], check=True)
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

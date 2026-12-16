@@ -37,7 +37,8 @@ loudness rules and packaging.
 | P5 | done: 32 one-off song, album and tool scripts in `catalog/`, stubs at their old paths (tests/test_catalog.py) |
 | P6 | done: the app writes instruments.toml with `core.instruments.to_toml`; nothing it ships imports tkinter (tests/test_app.py) |
 | P7 | done, narrowed (see Decisions): dead `sys.path` edits removed, `python -m bountiful`, the `synthesis` name guarded by a test |
-| P8–P9 | open |
+| P8 | done: a Compose tab (any composer, style, seed, loudness) and Edit → Undo/Redo over IR snapshots; render goes to the engine that made the song (tests/test_create.py) |
+| P9 | open |
 
 ## Phases
 
@@ -162,3 +163,16 @@ loudness rules and packaging.
     `__init__.py`, so the regular package `bountiful/synthesis` always wins, and tests/test_packaging.py checks that.
   - A `.pth` file for the bundles. Their launcher runs `daw/main.py`, which sets the paths itself.
   - Adding `bountiful.composers` to the pyproject packages. It needs the flat modules, which are not packaged.
+- 2026-12-16: P8. The Compose tab writes each new song into a new folder (`create.place`: `<slug>`, `<slug>-2`, …),
+  with a `song.json` next to the MIDI. `ir.to_track_folder` refuses any folder that isn't empty. Render dispatches
+  on that `song.json`. A seeded maker's song (skyport) is rendered by the maker from its seed (`--out` the folder),
+  and only while the MIDI is unedited; the maker would write its own notes over the edits, so the render is
+  refused instead. A seeded maker has no preview. Every other folder, including every folder made before
+  `song.json`, renders through `build.render` exactly as before. The loudness choice sets `master.profile` and
+  `[master] target_lufs`, never the notes, and seeded songs keep their own. The New song tab (Electronium,
+  with brief and operator) stays as it was.
+- 2026-12-16: undo/redo keeps one Song IR snapshot per finished edit (`daw/history.py`, 200 steps). A snapshot
+  is the file Save would write (`Track.snapshot`), so restoring it can't lose channels, programs or controllers.
+- 2026-12-16: fixed `synthesis.engines` turning into the subpackage once anything imported an engine module
+  directly (`build.genres` imports breakforge), which broke the Sound lab after an Abundant song. The package now
+  loads the subpackage before defining `engines()` (tests/test_packaging.py).

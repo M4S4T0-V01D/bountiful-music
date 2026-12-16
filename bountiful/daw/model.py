@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import build as B
+from core import ir
 from core import midi as cmidi
 from paths import DATA
 
@@ -118,6 +119,23 @@ class Track:
         self.dirty = False
         return mid
 
+    def snapshot(self) -> dict:
+        """The notes as they are now, as a Song IR document (what undo and redo go back to)."""
+        if self.layout:
+            data = self._patched_midi()
+        else:
+            import tempfile
+            with tempfile.TemporaryDirectory() as td:
+                tmp = Track(Path(td), self.title, self.bpm, self.parts)
+                data = tmp.save_midi().read_bytes()
+        return ir.from_midi(data)
+
+    def restore(self, song: dict):
+        """Put the notes of a snapshot back. Nothing is written to disk until save_midi."""
+        path = self.layout["path"] if self.layout else self.mid or self.folder / f"{self.name}.mid"
+        read_midi(self, ir.to_midi(song), path)
+        self.sections = sections_for(self)
+
     def _patched_midi(self) -> bytes:
         src, owners = self.layout["midi"], self.layout["parts"]
         ppq, rs = src["ppq"], src["running_status"]
@@ -181,34 +199,40 @@ def load(folder: Path) -> Track:
     tr.title = tr.source.get("title") or tr.title
     mid = tr.mid
     if mid:
-        # core.midi.read rather than mido: mido rejects data bytes above 127 (e.g. the singles' bank select CC0 = 128)
-        mf = cmidi.read(mid.read_bytes())
-        ppq = mf["ppq"]
-        owners = {}
-        for i, t in enumerate(mf["tracks"]):
-            name, on, notes = None, {}, []
-            for now, m in t:
-                kind = m[0] & 0xF0
-                if m[0] == 0xFF and m[1] == 0x03 and name is None:
-                    name = _meta_data(m).decode("latin-1")
-                elif m[0] == 0xFF and m[1] == 0x51:
-                    tr.bpm = round(60_000_000 / int.from_bytes(_meta_data(m), "big"), 3)
-                elif kind == 0x90 and m[2] > 0:
-                    on.setdefault((m[0] & 0x0F, m[1]), []).append((now, m[2]))
-                elif kind in (0x80, 0x90):
-                    st = on.get((m[0] & 0x0F, m[1]))
-                    if st:
-                        t0, v = st.pop(0)
-                        notes.append(Note(t0 / ppq, max(1, now - t0) / ppq, m[1], v / 127, m[0] & 0x0F))
-            if notes and name:
-                if name == tr.title and not tr.parts and name not in B.PART_ORDER:
-                    name = "melody"
-                tr.parts[name] = sorted(notes, key=lambda n: (n.t, n.p))
-                chs = [n.ch for n in notes]
-                owners[name] = (i, max(set(chs), key=chs.count))   # a later track of the same name wins, as above
-        tr.layout = {"path": mid, "midi": mf, "parts": owners}
+        read_midi(tr, mid.read_bytes(), mid)
     tr.sections = sections_for(tr)
     return tr
+
+
+def read_midi(tr: Track, data: bytes, path: Path):
+    """Set the track's tempo, parts and layout from a MIDI file's bytes (path: where save_midi writes them)."""
+    # core.midi.read rather than mido: mido rejects data bytes above 127 (e.g. the singles' bank select CC0 = 128)
+    mf = cmidi.read(data)
+    ppq = mf["ppq"]
+    owners = {}
+    tr.parts = {}
+    for i, t in enumerate(mf["tracks"]):
+        name, on, notes = None, {}, []
+        for now, m in t:
+            kind = m[0] & 0xF0
+            if m[0] == 0xFF and m[1] == 0x03 and name is None:
+                name = _meta_data(m).decode("latin-1")
+            elif m[0] == 0xFF and m[1] == 0x51:
+                tr.bpm = round(60_000_000 / int.from_bytes(_meta_data(m), "big"), 3)
+            elif kind == 0x90 and m[2] > 0:
+                on.setdefault((m[0] & 0x0F, m[1]), []).append((now, m[2]))
+            elif kind in (0x80, 0x90):
+                st = on.get((m[0] & 0x0F, m[1]))
+                if st:
+                    t0, v = st.pop(0)
+                    notes.append(Note(t0 / ppq, max(1, now - t0) / ppq, m[1], v / 127, m[0] & 0x0F))
+        if notes and name:
+            if name == tr.title and not tr.parts and name not in B.PART_ORDER:
+                name = "melody"
+            tr.parts[name] = sorted(notes, key=lambda n: (n.t, n.p))
+            chs = [n.ch for n in notes]
+            owners[name] = (i, max(set(chs), key=chs.count))   # a later track of the same name wins, as above
+    tr.layout = {"path": path, "midi": mf, "parts": owners}
 
 
 def sections_for(tr: Track) -> list[dict]:
