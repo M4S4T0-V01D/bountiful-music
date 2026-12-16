@@ -410,7 +410,7 @@ def produce(song: Path, g: dict, title: str | None = None, out: Path | None = No
     mid = out / f"{name}.mid"
     write_midi(mid, title, g["bpm"], parts, drums)
     sys.path.insert(0, str(ENGINE / "studio"))
-    from midi_studio import to_toml
+    from core.instruments import to_toml
     (out / "instruments.toml").write_text(to_toml(instrument_map(g, title, name, seed)))
     # notes
     from tells import tells

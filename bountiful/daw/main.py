@@ -513,10 +513,14 @@ class Window(QMainWindow):
             return
         studio = paths.ENGINE / "studio" / "midi_studio.py"
         py = paths.PY
-        if studio.exists():
-            subprocess.Popen([str(py), str(studio), str(self.track.mid), str(self.track.folder / "instruments.toml")], start_new_session=True)
-        else:
+        if not studio.exists():
             self.log(f"MIDI Studio not found at {studio}")
+        elif subprocess.run([str(py), "-c", "import tkinter"], capture_output=True).returncode != 0:
+            # the MIDI Studio is an optional Tk tool; the app itself never needs tkinter
+            self.log(f"MIDI Studio needs Tk (tkinter), which {py} does not have. Install it (python3-tk / tk) "
+                     "or open the track's MIDI in another editor.")
+        else:
+            subprocess.Popen([str(py), str(studio), str(self.track.mid), str(self.track.folder / "instruments.toml")], start_new_session=True)
 
     # ---- settings, updates, about
     def open_setup(self):

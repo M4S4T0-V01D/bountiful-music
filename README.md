@@ -153,7 +153,7 @@ Tests: `$PY tests/test_electronium.py` (Electronium, credits, friends), `$PY tes
   - `electronium_voice.py`: its tone generator
   - `credits.py`: the artist credit
   - `friends.py`: the friends registry and share captions
-  - `app.py`: the GUI
+  - `app.py`: the old Tk front end (the app is `daw/`; nothing in it needs tkinter, which only the optional MIDI Studio uses)
   - `synthesis/`: the Synthesis Lab: engines, routing, modulation, projects, demos ([docs/synthesis-lab.md](docs/synthesis-lab.md))
   - the ecosystem: `features.py`, `laws.py`, `evaluators.py`, `evolve.py`, `discover.py`, `lineage.py`, `network.py`, `intent.py`, `studio.py`, `timbre.py`, `observatory.py` ([docs/ecosystem.md](docs/ecosystem.md))
   - `lmms_sounds.py`: the LMMS sounds on this computer: catalog, previews, the octave check, giving them to a song's parts

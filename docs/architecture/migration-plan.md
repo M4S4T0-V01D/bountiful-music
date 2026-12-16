@@ -35,7 +35,8 @@ loudness rules and packaging.
 | P3 | done: `bountiful.pipeline` (mix, master), loudness profiles, opt-in gain staging; Skyport renders byte-identical through it |
 | P4 | done: `abundant` and `electronium` composers (genre id / Electronium style; seed / Bounty); both give MIDI byte-identical to their legacy paths (tests/test_composers.py) |
 | P5 | done: 32 one-off song, album and tool scripts in `catalog/`, stubs at their old paths (tests/test_catalog.py) |
-| P6–P9 | open |
+| P6 | done: the app writes instruments.toml with `core.instruments.to_toml`; nothing it ships imports tkinter (tests/test_app.py) |
+| P7–P9 | open |
 
 ## Phases
 
@@ -142,3 +143,9 @@ loudness rules and packaging.
   record still imports stay in `bountiful/`: window_frost, moss_radio, orange_mound, tr808_voice, iowa_lead,
   album_mezzanine(_v2), house_song, jungle174 and break_maker. Folding their duplicated helpers into `core` is
   deferred until they can be rendered into a scratch folder.
+- 2026-12-16: P6 keeps tkinter in the AppImage and bundles. The DAW's "Open in MIDI Studio" starts the Tk MIDI
+  Studio with the bundled Python, so removing Tk would remove that feature. The app itself no longer imports
+  tkinter: its eight `from midi_studio import to_toml` imports now use `core.instruments.to_toml`, which writes
+  the same bytes for every library song (test_core_baseline). If a Python has no Tk, the menu item says so
+  instead of starting a process that would fail. tests/test_app.py runs the window with tkinter made
+  unimportable. `bountiful/app.py`, the old Tk front end, is still there for anyone who launches it.

@@ -524,7 +524,7 @@ def render(track: Path, cfg: dict, passages, tag: str, log=print) -> list[dict]:
     import sys
     if sys_path not in sys.path:
         sys.path.insert(0, sys_path)
-    from midi_studio import to_toml
+    from core.instruments import to_toml
     c = dict(copy.deepcopy(cfg), base_dir=str(track))
     (work / "instruments.toml").write_text(to_toml(c))
     script = B.render_script(track)
@@ -571,7 +571,7 @@ def _write(track, cfg):
     sp = str(B.ENGINE / "studio")
     if sp not in sys.path:
         sys.path.insert(0, sp)
-    from midi_studio import to_toml
+    from core.instruments import to_toml
     (track / "instruments.toml").write_text(to_toml(cfg))
 
 

@@ -38,7 +38,7 @@ rm -f "$APPDIR/usr/python/lib/python3.13/EXTERNALLY-MANAGED"
 
 # trim what the app never loads
 LIB="$APPDIR/usr/python/lib/python3.13"
-# (tkinter stays: the MIDI Studio is a Tk app, and the core uses its TOML writer)
+# (tkinter stays only for the optional MIDI Studio, a Tk tool the DAW launches; the app itself never imports it)
 rm -rf "$LIB"/{test,idlelib,turtledemo,ensurepip,lib2to3} "$APPDIR/usr/python/include" "$APPDIR/usr/python/share"
 SP="$LIB/site-packages"
 PS="$SP/PySide6"

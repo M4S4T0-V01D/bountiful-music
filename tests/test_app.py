@@ -123,6 +123,27 @@ def test_window_smoke():
     assert r.returncode == 0 and "smoke ok" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
 
 
+def test_the_app_never_needs_tkinter():
+    # nothing the app ships imports tkinter or the Tk MIDI Studio; only the old Tk front end (app.py) does
+    import ast
+    for f in sorted((ROOT / "bountiful").rglob("*.py")):
+        if f.name == "app.py" and f.parent.name == "bountiful":
+            continue
+        for node in ast.walk(ast.parse(f.read_text(), str(f))):
+            mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+            assert not any(m.split(".")[0] in ("tkinter", "midi_studio") for m in mods), (f, node.lineno, mods)
+    # and with tkinter made unimportable, the window still runs and instruments.toml is still written
+    code = (f"import runpy, sys; sys.modules['tkinter'] = None; sys.argv = ['main.py', '--smoke']\n"
+            f"sys.path[:0] = [{str(ROOT / 'bountiful')!r}]\n"
+            "import lmms_sounds, tomllib\n"
+            "assert tomllib.loads(lmms_sounds._to_toml({'tracks': {'ep': {'gain_db': -3}}}))['tracks']['ep']['gain_db'] == -3\n"
+            f"runpy.run_path({str(ROOT / 'bountiful' / 'daw' / 'main.py')!r}, run_name='__main__')\n")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
+                       env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert r.returncode == 0 and "smoke ok" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+
+
 if __name__ == "__main__":
     bad = 0
     for name, fn in list(globals().items()):

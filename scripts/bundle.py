@@ -88,7 +88,7 @@ def rm(*paths: Path):
 
 def prune(L: dict):
     lib = L["lib"]
-    # (tkinter stays: the MIDI Studio is a Tk app, and the core uses its TOML writer)
+    # (tkinter stays only for the optional MIDI Studio, a Tk tool the DAW launches; the app itself never imports it)
     rm(*(lib / d for d in ("test", "idlelib", "turtledemo", "ensurepip", "lib2to3")),
        L["python"] / "include", L["python"] / "share")
     sp = lib / "site-packages"

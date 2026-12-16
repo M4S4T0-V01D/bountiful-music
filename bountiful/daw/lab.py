@@ -394,7 +394,7 @@ class LabPanel(QWidget):
         self._sync()
         import sys
         sys.path.insert(0, str(paths.ENGINE / "studio"))
-        from midi_studio import to_toml
+        from core.instruments import to_toml
         f, _ = QFileDialog.getSaveFileName(self, "Tracks for a song", str(projects_dir() / f"{self.proj['name']}.instruments.toml"),
                                            "TOML (*.toml)")
         if f:

@@ -30,7 +30,7 @@ import build as B  # noqa: E402
 
 sys.path.insert(0, str(B.ENGINE / "studio"))
 sys.path.insert(0, str(B.ENGINE))
-from midi_studio import to_toml  # noqa: E402
+from core.instruments import to_toml  # noqa: E402
 from render_midi import lmms_notes, read_midi  # noqa: E402
 
 # target level of each part relative to the kick (dB of active RMS), from the Zona mix

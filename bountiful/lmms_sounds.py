@@ -208,7 +208,7 @@ def track_for(sound, old: dict | None = None, transpose: int = 0) -> dict:
 
 def _to_toml(cfg: dict) -> str:
     sys.path.insert(0, str(paths.BUNDLED / "studio"))
-    from midi_studio import to_toml
+    from core.instruments import to_toml
     return to_toml(cfg)
 
 
