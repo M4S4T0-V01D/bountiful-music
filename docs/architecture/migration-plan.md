@@ -38,7 +38,7 @@ loudness rules and packaging.
 | P6 | done: the app writes instruments.toml with `core.instruments.to_toml`; nothing it ships imports tkinter (tests/test_app.py) |
 | P7 | done, narrowed (see Decisions): dead `sys.path` edits removed, `python -m bountiful`, the `synthesis` name guarded by a test |
 | P8 | done: a Compose tab (any composer, style, seed, loudness) and Edit → Undo/Redo over IR snapshots; render goes to the engine that made the song (tests/test_create.py) |
-| P9 | open |
+| P9 | done except the tag: CI runs the new tests (`build.yml`), CHANGELOG.md has 0.4.0; tag `v0.4.0` waits for the owner |
 
 ## Phases
 

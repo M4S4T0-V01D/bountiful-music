@@ -77,9 +77,10 @@ jobs:
           fi
 
       - name: tests (with the bundled Python)
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
-          for t in setup packs songspec record_desk native composer export; do "${{ matrix.py }}" -I tests/test_$t.py; done
+          for t in setup packs songspec record_desk native composer export \
+                   catalog composers ir pipeline core_baseline daw_model packaging create; do "${{ matrix.py }}" -I tests/test_$t.py; done
           "${{ matrix.py }}" tests/test_updater.py
           "${{ matrix.py }}" tests/test_app.py
 
