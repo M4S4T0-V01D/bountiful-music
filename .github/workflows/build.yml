@@ -51,7 +51,9 @@ jobs:
             Windows)
               mkdir -p "$RUNNER_TEMP/fluidsynth"
               gh release download --repo FluidSynth/fluidsynth --pattern '*win10-x64*.zip' --dir "$RUNNER_TEMP/fs-zip"
-              unzip -q "$(ls "$RUNNER_TEMP"/fs-zip/*.zip | head -n1)" -d "$RUNNER_TEMP/fluidsynth"
+              # the Windows image has no unzip any more; Python's zipfile is always there
+              python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+                "$(ls "$RUNNER_TEMP"/fs-zip/*.zip | head -n1)" "$RUNNER_TEMP/fluidsynth"
               dirname "$(find "$RUNNER_TEMP/fluidsynth" -name fluidsynth.exe | head -n1)" >> "$GITHUB_PATH"
               [ -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup -y --no-progress ;;
           esac
