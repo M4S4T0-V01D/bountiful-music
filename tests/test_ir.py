@@ -222,6 +222,14 @@ def _ticks(tr):
         yield now
 
 
+def test_read_text_takes_utf8_and_older_windows_files():
+    with tempfile.TemporaryDirectory() as td:
+        new, old = Path(td) / "new.txt", Path(td) / "old.txt"
+        new.write_bytes("Moss \u2014 radio\n".encode("utf-8"))
+        old.write_bytes("Moss \u2014 radio\n".encode("cp1252"))     # what Windows builds before 0.4 wrote
+        assert ir.read_text(new) == "Moss \u2014 radio\n"
+        assert ir.read_text(old).startswith("Moss ") and ir.read_text(old).endswith(" radio\n")
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

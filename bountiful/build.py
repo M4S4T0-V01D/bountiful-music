@@ -410,7 +410,7 @@ def produce(song: Path, g: dict, title: str | None = None, out: Path | None = No
     mid = out / f"{name}.mid"
     write_midi(mid, title, g["bpm"], parts, drums)
     from core.instruments import to_toml
-    (out / "instruments.toml").write_text(to_toml(instrument_map(g, title, name, seed)))
+    (out / "instruments.toml").write_text(to_toml(instrument_map(g, title, name, seed)), encoding="utf-8")
     # notes
     from tells import tells
     t_raw = tells(_raw_midi(song))
@@ -433,9 +433,9 @@ def produce(song: Path, g: dict, title: str | None = None, out: Path | None = No
     if machine:
         import electronium as EL
         lines += [""] + machine.summary()
-        (out / "electronium.toml").write_text(EL.dump(machine.p))
+        (out / "electronium.toml").write_text(EL.dump(machine.p), encoding="utf-8")
         src["bounty"] = machine.p["bounty"]
-    (out / "notes.txt").write_text("\n".join(lines) + "\n")
+    (out / "notes.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (out / "source.json").write_text(json.dumps(src, indent=1))
     log("\n".join(lines))
     return out

@@ -363,12 +363,13 @@ def song(bounty, key=None, bpm=None, length="normal", reharm=0.25, brief="", tit
     mid = out / f"{name}.mid"
     B.write_midi(mid, title, pl["bpm"], perf["parts"], perf["drums"])
     from core.instruments import to_toml
-    (out / "instruments.toml").write_text(to_toml(B.instrument_map(g, title, name, EL.bounty_int(bounty) % 100000)))
+    (out / "instruments.toml").write_text(to_toml(B.instrument_map(g, title, name, EL.bounty_int(bounty) % 100000)),
+                                          encoding="utf-8")
     if sounds:
         import lmms_sounds as LS
         log("LMMS sounds:")
         LS.set_parts(out, sounds, tuned=LS.available(), log=log)
-    (out / "electronium.toml").write_text(EL.dump({k: v for k, v in p.items() if not k.startswith("_")}))
+    (out / "electronium.toml").write_text(EL.dump({k: v for k, v in p.items() if not k.startswith("_")}), encoding="utf-8")
     bars = sum(s["bars"] for s in pl["sections"])
     secs = bars * 4 * 60 / pl["bpm"]
     how = f", style {pl['style']}, form {pl['form']}" if styled else ""
@@ -384,7 +385,7 @@ def song(bounty, key=None, bpm=None, length="normal", reharm=0.25, brief="", tit
         ch["novelty"] = round(nov, 3)
     lines += [""] + MO.report(ch)
     (out / "checks.json").write_text(json.dumps(ch, indent=1))
-    (out / "notes.txt").write_text("\n".join(lines) + "\n")
+    (out / "notes.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     src = {"kind": "electronium-song", "bounty": bounty, "key": pl["key"], "bpm": pl["bpm"],
            "length": length, "reharm": reharm, "title": title, "operator": op["by"],
            "brief": brief or op.get("brief", ""), "intents": [it for it in op.get("intents", [])]}
@@ -423,7 +424,7 @@ def check_audio(out: Path, log=print) -> dict | None:
         lines = (out / "notes.txt").read_text().split("\n")
         i = lines.index("Checks:") if "Checks:" in lines else len(lines)
         lines = lines[:i] + MO.report(ch, au) + [""]
-        (out / "notes.txt").write_text("\n".join(lines))
+        (out / "notes.txt").write_text("\n".join(lines), encoding="utf-8")
         log("\n".join(MO.report(ch, au)))
     return au
 

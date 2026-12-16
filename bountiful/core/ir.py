@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import locale
 import re
 import tomllib
 from collections.abc import Callable
@@ -202,6 +203,16 @@ def from_midi(data: bytes) -> dict:
 
 # --- legacy track folders ------------------------------------------------------------------------------------
 
+def read_text(path: Path | str) -> str:
+    """A text file from a track folder. Songs are written as UTF-8; older Windows builds wrote them in the system
+    code page, so a file that is not UTF-8 is read in that."""
+    data = Path(path).read_bytes()
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode(locale.getpreferredencoding(False), errors="replace")
+
+
 def _json(path: Path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -221,7 +232,7 @@ def from_track_folder(folder: Path | str) -> dict:
     info = _json(folder / "exports" / "render_info.json") or _json(folder / "render_info.json") or {}
     mixer = _json(folder / "mixer.json")
     try:
-        inst = tomllib.loads((folder / "instruments.toml").read_text(encoding="utf-8"))
+        inst = tomllib.loads(read_text(folder / "instruments.toml"))
     except FileNotFoundError:
         inst = None
 

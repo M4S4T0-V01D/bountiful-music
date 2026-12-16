@@ -100,7 +100,7 @@ class Track:
 
     def notes_text(self) -> str:
         try:
-            return (self.folder / "notes.txt").read_text(encoding="utf-8")
+            return ir.read_text(self.folder / "notes.txt")
         except FileNotFoundError:
             return ""
 

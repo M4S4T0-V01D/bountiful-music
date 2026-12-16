@@ -29,9 +29,9 @@ def song_from_folder(folder: Path, identity: str, style: str, seed, **origin) ->
     song["origin"].pop("folder", None)
     song["origin"].update(composer=identity, style=style, seed=seed, **origin)
     extra = song.setdefault("extra", {})
-    for name, key, read in (("electronium.toml", "electronium", lambda p: tomllib.loads(p.read_text(encoding="utf-8"))),
+    for name, key, read in (("electronium.toml", "electronium", lambda p: tomllib.loads(ir.read_text(p))),
                             ("checks.json", "checks", lambda p: json.loads(p.read_text(encoding="utf-8"))),
-                            ("notes.txt", "notes", lambda p: p.read_text(encoding="utf-8"))):
+                            ("notes.txt", "notes", ir.read_text)):
         p = folder / name
         if p.exists():
             extra[key] = read(p)
