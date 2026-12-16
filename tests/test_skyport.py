@@ -12,6 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SKYPORT_MD5 = "79ff9de430f0099579cc47fb5bb0dca4"
+# seeded songs, pinned 2026-12-16 (v0.3.0+): a change here means a released seed no longer makes the same song
+SEED_MD5 = {1: "adb5de3a672dae6e0c0119768cf50f37", 5: "7e59fa64b39a2895ba9d31dbccb2e2c2",
+            17: "2d33c9064b97c77b7866a4143292ead6", 24: "0ca7ee723331dc1191116d10bd64c85e"}
 
 
 def dry(*args: str) -> dict:
@@ -24,6 +27,12 @@ def test_no_seed_is_skyport_note_for_note():
     d = dry()
     assert d["midi_md5"] == SKYPORT_MD5, d["midi_md5"]
     assert d["plan"]["title"] == "Skyport '97" and d["out"].endswith("skyport-97")
+
+
+def test_seeds_keep_their_songs():
+    with ThreadPoolExecutor(4) as ex:
+        got = dict(ex.map(lambda s: (s, dry("--seed", str(s))["midi_md5"]), SEED_MD5))
+    assert got == SEED_MD5, got
 
 
 def test_seeds_make_different_songs():

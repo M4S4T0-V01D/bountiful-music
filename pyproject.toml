@@ -1,0 +1,40 @@
+# The app is installed by scripts/install.sh (Linux) and scripts/bundle.py (Windows, macOS), from requirements.txt.
+# This file holds the project metadata and makes the import-clean part, bountiful.core (MIDI, DSP, instrument maps,
+# Song IR), installable as a library. More packages join it as they drop their sys.path edits.
+# tests/test_packaging.py keeps the dependencies here equal to requirements.txt.
+
+[build-system]
+requires = ["setuptools>=69", "setuptools-scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bountiful-music"
+dynamic = ["version"]
+description = "Songs composed by procedural and seeded composers, then produced like records"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "M4S4T0" }]
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "scipy",
+]
+
+[project.optional-dependencies]
+# everything the desktop app needs on top of the core
+app = [
+    "PySide6-Essentials>=6.8",
+    "soundfile",
+    "sounddevice",
+    "mido",
+    "pyloudnorm",
+    "mini-racer",
+    "mutagen",
+]
+
+[tool.setuptools]
+packages = ["bountiful.core"]
+
+[tool.setuptools_scm]
+# versions come from the vX.Y.Z tags, as in scripts/bundle.py
