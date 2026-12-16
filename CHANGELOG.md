@@ -40,3 +40,5 @@ Bountiful now has one shared core under all of its composers. Existing songs, se
 - The Sound lab no longer breaks after an Abundant song has been made in the same session.
 - A seeded song whose MIDI was edited is not re-rendered from its seed, which would replace the edits; the render
   says so instead.
+- On Windows, song text files (notes, instrument maps) are written as UTF-8 like on Linux and macOS. Files from
+  earlier Windows builds still open.
