@@ -24,6 +24,15 @@ loudness rules and packaging.
 - Songs, scripts and exports are moved or wrapped, never deleted or overwritten.
 - `bountiful/daw/main.py` stays the launcher path.
 
+## Progress
+
+| phase | state |
+|---|---|
+| P0 | done, except the opt-in slow render fingerprint (moves to P3, where the null test needs it) |
+| P1 | done: `bountiful.core` (midi, dsp, instruments, ir), `pyproject.toml`; 75 of 76 local songs round-trip byte for byte through the IR, and the remaining one (kosmodrom) keeps every note and tick |
+| P2 | done: `bountiful.composers` with the seeded composer; Skyport `--ir`; tests/test_composers.py |
+| P3–P9 | open |
+
 ## Phases
 
 ### P0: characterisation tests

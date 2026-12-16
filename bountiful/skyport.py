@@ -56,12 +56,14 @@ from scipy import ndimage, signal
 
 import iowa_lead
 import paths
+from core import ir
 
 ap = argparse.ArgumentParser(description="Skyport '97, or a new song from a seed")
 ap.add_argument("--lmms", action="store_true", help="play the song with LMMS sounds")
 ap.add_argument("--seed", type=int, help="write a new song from this seed")
 ap.add_argument("--title", help="the seeded song's title (default: one made from the seed)")
 ap.add_argument("--dry", action="store_true", help="print the plan as JSON, render nothing")
+ap.add_argument("--ir", type=Path, metavar="PATH", help="write the song as Song IR JSON to PATH, render nothing")
 ARGS = ap.parse_args()
 if ARGS.title and ARGS.seed is None:
     ap.error("--title needs --seed")
@@ -1138,12 +1140,42 @@ def write_plan(info: dict) -> None:
     (OUT / "plan.md").write_text("\n".join(lines))
 
 
+def song_ir() -> dict:
+    """The composed song as Song IR. The parts are the MIDI stems in ticks, written exactly as stem_track writes
+    them, so ir.to_midi gives the same file. The drums and the atmosphere are made as audio at render time; they
+    are listed as layers that the composer (skyport, this seed) makes again."""
+    song = ir.new(TITLE, PPQ, BPM)
+    song["meta"].update(artist=ARTIST, genre="Electronic", length_s=round(LENGTH_S, 3),
+                        key=f"{key_name(KEY)} -> {key_name(KEY + LIFT)} (bar {LIFT_BAR})")
+    song["origin"] = {"composer": "skyport", "seed": SEED, "lmms": LMMS, "midi": MIDNAME}
+    song["timing"]["swing"] = SW
+    song["sections"] = [{"name": s, "start": a, "bars": b - a + 1} for s, a, b in SECTIONS]
+    for name, (prog, ch, rev) in STEMS.items():
+        notes = [[int(s * PPQ), int((s + d) * PPQ), p, v] for s, d, p, v in NOTES[name]]
+        ctrl = [[int(b * PPQ), list(m)] for b, m in CTRL[name]]
+        song["parts"].append(ir.part(name, ch, prog, notes, ctrl, reverb=rev, role=GROUP.get(name, "music")))
+    song["layers"] = [{"name": "kit", "kind": "samples", "stems": ["kick", "clap", "hats", "perc"],
+                       "files": dict(KIT_FILES)}] + \
+        [{"name": n, "kind": "procedural", "generator": f"skyport.{fn}"}
+         for n, fn in (("chimes", "chimes"), ("bubbles", "bubbles"), ("drops", "drops"), ("air", "air"),
+                       ("fx", "whooshes"))]
+    song["mix"] = {"levels_lufs": dict(LEVELS), "sends": {n: list(v) for n, v in SENDS.items()},
+                   "groups": dict(GROUP), "lmms": {n: LMMS_VOICES[n] for n in STEMS if n in LMMS_VOICES} if LMMS else {}}
+    song["master"] = {"profile": "skyport", "target_lufs": TARGET_LUFS, "true_peak_db": -1.0}
+    song["instruments"] = {"soundfont": SF2.name, "lead": {"stem": "flute", "iowa": LEAD_INST, "octave": LEAD_UP}}
+    song["extra"] = {"plan": plan()}
+    return ir.check(song)
+
+
 def main() -> int:
     write_keys()
     write_marimba()
     write_bass()
     write_leads()
     midi = smf([tempo_track()] + [stem_track(n) for n in STEMS])
+    if ARGS.ir:
+        ir.save(song_ir(), ARGS.ir)
+        return 0
     if ARGS.dry:
         print(json.dumps({"plan": plan(), "fits": fits(), "midi_md5": hashlib.md5(midi).hexdigest(),
                           "out": str(OUT.relative_to(ROOT))}, default=float))
