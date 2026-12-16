@@ -1,0 +1,105 @@
+# Migration plan
+
+Goal: one platform where a user picks a genre, a composition style (composer) and a seed, then generates, edits,
+renders, masters and exports a record. Every song already made remains reproducible.
+
+The three generator families keep their own algorithms and share the infrastructure around them:
+
+| composer identity | approach | today |
+|---|---|---|
+| `abundant` | procedural / algorithmic | composer.py + build.py + producer.py |
+| `electronium` | style reasoning, form, motif | electronium.py + electronium_song.py |
+| `seeded` | controlled, reproducible genre variation | skyport.py (the reference) |
+
+The shared parts are a Song IR, a composer registry, the render/mix/master pipeline, MIDI and audio utilities, the
+loudness rules and packaging.
+
+## Rules for every phase
+
+- Before any code is consolidated, a test pins its current behaviour: MIDI md5, plan JSON, DSP output hashes, or an
+  audio null test.
+- When a phase ends, the app starts, the DAW opens a track, and at least one composer produces a rendered song.
+- No engine is substituted silently. When a sound, instrument or level changes, a versioned migration and a test
+  come with it.
+- Songs, scripts and exports are moved or wrapped, never deleted or overwritten.
+- `bountiful/daw/main.py` stays the launcher path.
+
+## Phases
+
+### P0: characterisation tests
+
+- `tests/test_core_baseline.py` pins the duplicated helpers (`vlq`/`chunk`/`smf`, `db`, `filt`, `true_peak_db`,
+  `env`, `duck`) against their existing copies in skyport and the singles, using fixed inputs and hashed outputs.
+- `test_skyport` adds md5s for seeds 1, 5, 17 and 24 alongside the unseeded md5.
+- An opt-in slow test (`BOUNTIFUL_SLOW=1`) renders Skyport and stores LUFS, true peak and per-section LUFS as a
+  fingerprint.
+
+### P1: package skeleton, core utilities, Song IR v1
+
+- `pyproject.toml` (GPL-3.0, Python ≥ 3.11, existing dependencies) and `bountiful/__init__.py`.
+- `bountiful/core/`: pure functions with no module globals. Sample rate, PPQ and similar values are passed in.
+  - `core.midi`: an SMF writer that is byte-compatible with the script writers.
+  - `core.dsp`: db, filt, env, duck, true peak, loudness and level.
+  - `core.instruments`: a copy of midi_studio's `to_toml`. `renderer/studio/midi_studio.py` is overwritten by
+    `scripts/sync-renderer.sh`, so it is not edited; `test_core_baseline` keeps the two outputs equal.
+- `core.ir` (`bountiful/core/ir.py`): Song IR v1. It lives inside `core` so it can import `core.midi` relatively under
+  both the flat and the package import. A versioned JSON document holding meta, timing, sections, parts (notes and
+  controllers in integer ticks), non-MIDI layers, instrument assignment, mix and master. It also provides `to_midi`
+  (byte-identical to Skyport's writer), `from_midi`, a `from_track_folder` importer for legacy folders, and a
+  `migrate()` chain keyed on `ir_version`. Times are ticks, not beats, so import → export is exact.
+
+### P2: composer interface; Skyport is the first seeded maker
+
+- `bountiful/composers/`: the `Composer` protocol (`identity`, `styles()`, `compose(style, seed, title) -> Song`) and a
+  registry.
+- Skyport gains `--ir out.json`. The seeded composer runs it in a subprocess, because Skyport's state lives in module
+  globals. The composer adapter must not change a note. Proof: `ir.to_midi(song)` gives the same md5 as
+  `skyport --dry` for the unseeded song and for several seeds.
+
+### P3: shared render, mix and master pipeline
+
+- `bountiful/pipeline/`: render (fluidsynth, LMMS, native), mix (levels, sends, groups) and master (loudness target,
+  limiter, true-peak ceiling), all driven by the IR.
+- Skyport's mix and master move here as the `skyport` master profile. Proof: a null test against Skyport's own render
+  (opt-in, slow).
+- Gain staging: stems are levelled to target LUFS before the mix, which closes the LMMS 3–7.5 dB gap. This is opt-in
+  per song through an IR field, so existing renders keep sounding the same.
+- Loudness targets become named profiles (`streaming -14`, `club -11`, `loud -10`). Each song states its profile, and
+  legacy songs keep their current values.
+
+### P4: Abundant and Electronium adapters
+
+- Both are registered as composers that emit IR (through the legacy track folder → IR importer). Their algorithms are
+  unchanged. The existing determinism tests remain the guard.
+
+### P5: one-off scripts go to `catalog/`
+
+- Each single gets a fingerprint test (MIDI md5, or plan) before it moves. The move is `git mv`, plus a stub at the
+  old path that runs the new location.
+- The duplicated helpers are replaced with `core` calls one script at a time, only where the fingerprint stays equal.
+
+### P6: tkinter leaves the shipped DAW path
+
+- The DAW imports `core.instruments.to_toml`. midi_studio stays as an optional Tk tool. AppImage and bundles drop
+  tkinter once nothing on the DAW path needs it.
+
+### P7: package imports
+
+- Modules move to `bountiful.*` imports, and the `sys.path` edits are removed group by group. `daw/main.py` stays as
+  a shim. Bundles get a `.pth` file. The top-level `synthesis/` demos directory is renamed to remove the name
+  collision.
+
+### P8: DAW create flow
+
+- New Song: Composer → Style → Seed → preview → render → master → export, all through the registry and pipeline.
+  Undo/redo for edits, using IR snapshots.
+
+### P9: release
+
+- CI runs the new tests. Changelog, version bump, then tag and push once the owner approves.
+
+## Open decisions
+
+- Should `renderer/` become the source of truth, with intelligent-jungle syncing from it? Today it is the other way
+  round.
+- The five unpushed commits since v0.3.0.
