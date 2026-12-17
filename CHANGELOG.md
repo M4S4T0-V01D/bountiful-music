@@ -2,7 +2,7 @@
 
 Versions come from the `vX.Y.Z` tags. Notes for 0.3.0 and earlier are on the GitHub releases page.
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-17)
 
 Bountiful now has one shared core under all of its composers. Existing songs, seeds and renders stay as they were.
 
